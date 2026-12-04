@@ -59,7 +59,8 @@ SELECT ?, ?, 'autonomy', 'autonomy', ?, ` + sqlMergeReplace + `, FALSE, ?, ?
 	qProvisionAccess: `
 INSERT INTO tenant_model_access (partner_id, provider_id, model_id, priority_class_code)
 VALUES (?, ?, ?, ` + sqlPriorityStandard + `)
-ON CONFLICT (partner_id, provider_id, model_id) DO NOTHING`,
+ON CONFLICT (partner_id, provider_id, model_id) DO NOTHING
+RETURNING priority_class_code`,
 	// A scope the product already placed elsewhere in its tree is left where it is.
 	qProvisionScope: `
 INSERT INTO config_scope (partner_id, scope_id, parent_scope_id, scope_kind_code, display_name)
@@ -154,8 +155,8 @@ func (p *AgentProvisioner) Provision(ctx context.Context, tenantID int64, identi
 			}
 			// Routing reads tenant_model_access, so a model a definition names must be granted with it.
 			for _, reference := range selectedModels(seed.Models) {
-				if _, err := tx.Query(ctx, qProvisionAccess, tenantID, reference.ProviderID, reference.ModelID); err != nil {
-					return fmt.Errorf("grant model %s/%s: %w", reference.ProviderID, reference.ModelID, err)
+				if err := (modelAccessChange{tenantID: tenantID, reference: reference}).grantTx(ctx, p.DB, tx, qProvisionAccess); err != nil {
+					return err
 				}
 			}
 			if seed.AliasID == "" {

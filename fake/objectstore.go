@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nauticana/keel/storage"
 )
@@ -17,15 +18,16 @@ import (
 // Name. Objects is keyed by object key; the optional Func hooks override or
 // fail individual operations.
 type ObjectStorage struct {
-	Name       string
-	mu         sync.Mutex
-	Objects    map[string][]byte
-	Attributes map[string]map[string]string
-	Uploads    []string
-	Deletes    []string
-	PutFunc    func(ctx context.Context, key string, payload []byte) error
-	GetFunc    func(ctx context.Context, key string) ([]byte, error)
-	DeleteFunc func(ctx context.Context, key string) error
+	Name         string
+	mu           sync.Mutex
+	Objects      map[string][]byte
+	Attributes   map[string]map[string]string
+	ContentTypes map[string]string
+	Uploads      []string
+	Deletes      []string
+	PutFunc      func(ctx context.Context, key string, payload []byte) error
+	GetFunc      func(ctx context.Context, key string) ([]byte, error)
+	DeleteFunc   func(ctx context.Context, key string) error
 }
 
 var _ storage.ObjectStorage = (*ObjectStorage)(nil)
@@ -33,15 +35,15 @@ var _ storage.ObjectStorage = (*ObjectStorage)(nil)
 func (store *ObjectStorage) Bucket() string { return store.Name }
 
 // PutObject stores the payload, or delegates to PutFunc when set.
-func (store *ObjectStorage) PutObject(ctx context.Context, key string, reader io.Reader, _ string, attributes map[string]string) error {
-	return store.put(ctx, key, reader, attributes, false)
+func (store *ObjectStorage) PutObject(ctx context.Context, key string, reader io.Reader, contentType string, attributes map[string]string) error {
+	return store.put(ctx, key, reader, contentType, attributes, false)
 }
 
-func (store *ObjectStorage) PutObjectIfAbsent(ctx context.Context, key string, reader io.Reader, _ string, attributes map[string]string) error {
-	return store.put(ctx, key, reader, attributes, true)
+func (store *ObjectStorage) PutObjectIfAbsent(ctx context.Context, key string, reader io.Reader, contentType string, attributes map[string]string) error {
+	return store.put(ctx, key, reader, contentType, attributes, true)
 }
 
-func (store *ObjectStorage) put(ctx context.Context, key string, reader io.Reader, attributes map[string]string, ifAbsent bool) error {
+func (store *ObjectStorage) put(ctx context.Context, key string, reader io.Reader, contentType string, attributes map[string]string, ifAbsent bool) error {
 	payload, err := io.ReadAll(reader)
 	if err != nil {
 		return err
@@ -59,6 +61,10 @@ func (store *ObjectStorage) put(ctx context.Context, key string, reader io.Reade
 	}
 	store.Objects[key] = append([]byte(nil), payload...)
 	store.setAttributes(key, attributes)
+	if store.ContentTypes == nil {
+		store.ContentTypes = make(map[string]string)
+	}
+	store.ContentTypes[key] = contentType
 	store.Uploads = append(store.Uploads, key)
 	return nil
 }
@@ -107,6 +113,7 @@ func (store *ObjectStorage) DeleteObject(ctx context.Context, key string) error 
 	defer store.mu.Unlock()
 	delete(store.Objects, key)
 	delete(store.Attributes, key)
+	delete(store.ContentTypes, key)
 	store.Deletes = append(store.Deletes, key)
 	return nil
 }
@@ -181,6 +188,29 @@ func (store *ObjectStorage) GetObjectAndAttributes(ctx context.Context, key stri
 // GetSignedURL returns a stable pseudo-URL.
 func (store *ObjectStorage) GetSignedURL(_ context.Context, key string, _ int) (string, error) {
 	return store.PublicURL(key), nil
+}
+
+// GetSignedUploadURL returns a pseudo-URL with provider-equivalent headers.
+func (store *ObjectStorage) GetSignedUploadURL(_ context.Context, key, contentType string, expirySeconds int) (*storage.SignedUpload, error) {
+	if expirySeconds < 1 || expirySeconds > storage.MaxSignedURLSeconds {
+		return nil, fmt.Errorf("%w: %d seconds", storage.ErrInvalidExpiry, expirySeconds)
+	}
+	return &storage.SignedUpload{
+		URL:       store.PublicURL(key),
+		Headers:   map[string]string{"Content-Type": contentType, "If-None-Match": "*"},
+		ExpiresAt: time.Now().Add(time.Duration(expirySeconds) * time.Second),
+	}, nil
+}
+
+// StatObject reports the stored size and content type.
+func (store *ObjectStorage) StatObject(_ context.Context, key string) (*storage.ObjectInfo, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	payload, ok := store.Objects[key]
+	if !ok {
+		return nil, fmt.Errorf("fake storage %s/%s: %w", store.Name, key, storage.ErrNotFound)
+	}
+	return &storage.ObjectInfo{Size: int64(len(payload)), ContentType: store.ContentTypes[key]}, nil
 }
 
 // PublicURL returns a stable pseudo-URL.

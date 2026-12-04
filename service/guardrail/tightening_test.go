@@ -59,6 +59,9 @@ func TestCheckTighteningAcceptsOnlyAStricterRule(t *testing.T) {
 		{"lower threshold", tighteningRule(domain.GuardrailKindPII, domain.GuardrailActionRedact, hard, ""), tighteningRule(domain.GuardrailKindPII, block, hard, `{"threshold":0.3}`), true},
 		{"higher threshold", tighteningRule(domain.GuardrailKindPII, block, hard, `{"threshold":0.4}`), tighteningRule(domain.GuardrailKindPII, block, hard, ""), false},
 		{"same schema", tighteningRule(domain.GuardrailKindJSONSchema, block, hard, `{"schema":{"type":"object","required":["a"]}}`), tighteningRule(domain.GuardrailKindJSONSchema, block, hard, `{"schema":{"required":["a"],"type":"object"}}`), true},
+		{"narrower media", tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/*"],"max_seconds":60}`), tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/mp4"],"max_seconds":30,"max_items":1}`), true},
+		{"wider media type", tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/mp4"]}`), tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/*"]}`), false},
+		{"dropped media ceiling", tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/mp4"],"max_bytes":100}`), tighteningRule(domain.GuardrailKindMediaAllowlist, block, hard, `{"content_types":["video/mp4"]}`), false},
 		{"other schema", tighteningRule(domain.GuardrailKindJSONSchema, block, hard, `{"schema":{"type":"object","required":["a"]}}`), tighteningRule(domain.GuardrailKindJSONSchema, block, hard, `{"schema":{"type":"object"}}`), false},
 	}
 	for _, item := range cases {

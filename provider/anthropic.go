@@ -65,6 +65,9 @@ func (p *Anthropic) messageParams(selection domain.ModelSelection, request domai
 	if err := request.Search.Validate(); err != nil {
 		return anthropic.MessageNewParams{}, err
 	}
+	if err := checkMedia(AnthropicProviderID, request, domain.CapabilityImageInput); err != nil {
+		return anthropic.MessageNewParams{}, err
+	}
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(selection.Model),
 		MaxTokens: maxOutputTokens(request),
@@ -148,6 +151,9 @@ func anthropicMessage(message domain.ModelMessage) anthropic.MessageParam {
 	blocks := make([]anthropic.ContentBlockParamUnion, 0, 1+len(message.ToolCalls)+len(message.Observations))
 	if len(message.Text) > 0 {
 		blocks = append(blocks, anthropic.NewTextBlock(string(message.Text)))
+	}
+	for _, media := range message.Media {
+		blocks = append(blocks, anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: media.AccessURL}))
 	}
 	for _, call := range message.ToolCalls {
 		blocks = append(blocks, anthropic.NewToolUseBlock(call.CallID, json.RawMessage(call.Arguments), call.Name))

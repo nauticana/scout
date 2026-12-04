@@ -13,6 +13,7 @@ import (
 	keelport "github.com/nauticana/keel/port"
 
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/fake"
 	"github.com/nauticana/scout/service/guardrail"
 	"github.com/nauticana/scout/service/observability"
 )
@@ -117,7 +118,20 @@ func (tables *restrictionTables) Rollback(context.Context) error {
 
 type restrictionDB struct {
 	keelport.DatabaseRepository
-	tables *restrictionTables
+	tables  *restrictionTables
+	changes *fake.ChangeLog
+}
+
+// GetTableDefinition marks every table as logging changes when the fake holds a change log.
+func (db restrictionDB) GetTableDefinition(name string) *keelmodel.TableDefinition {
+	return &keelmodel.TableDefinition{TableName: name, LogChanges: db.changes != nil}
+}
+
+func (db restrictionDB) ChangeLog() keelport.TableLogger {
+	if db.changes == nil {
+		return nil
+	}
+	return db.changes
 }
 
 func (db restrictionDB) GetQueryService(context.Context, map[string]string) keelport.QueryService {
@@ -314,5 +328,38 @@ func TestReplaceCommitsTheLayerOnlyWithItsAudit(t *testing.T) {
 	}
 	if len(tables.audits) != 1 || tables.audits[0] != (restrictionAudit{category: domain.DecisionCategoryRestriction, version: digest, principal: "service:usage-policy"}) {
 		t.Fatalf("the retry must record the change: %+v", tables.audits)
+	}
+}
+
+func TestReplaceRecordsThePointerMoveAndAFailedRecordUndoesIt(t *testing.T) {
+	tables, store := newRestrictions(t)
+	log := &fake.ChangeLog{}
+	store.DB = restrictionDB{tables: tables, changes: log}
+	ctx := context.Background()
+	first, err := store.ReplaceTenant(ctx, platformService, 7, domain.RestrictionLayer{Denials: []domain.PolicyStatement{denial("a")}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.ReplaceTenant(ctx, platformService, 7, domain.RestrictionLayer{Denials: []domain.PolicyStatement{denial("b")}}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Changes) != 2 {
+		t.Fatalf("changes = %+v", log.Changes)
+	}
+	insert, update := log.Changes[0], log.Changes[1]
+	if insert.TableName != "tenant_current_restriction" || insert.Action != keelmodel.ChangeInsert || insert.RecordKey != "7" || insert.PartnerID != 7 ||
+		insert.OldData != nil || insert.NewData["layer_digest"] != first {
+		t.Fatalf("insert = %+v", insert)
+	}
+	if update.Action != keelmodel.ChangeUpdate || update.OldData["layer_digest"] != first || update.NewData["layer_digest"] != second {
+		t.Fatalf("update = %+v", update)
+	}
+	log.Err = errors.New("log down")
+	if _, err := store.ReplaceTenant(ctx, platformService, 7, domain.RestrictionLayer{Denials: []domain.PolicyStatement{denial("c")}}, second); !errors.Is(err, log.Err) {
+		t.Fatalf("error = %v, want the record failure", err)
+	}
+	if tables.current[7] != second {
+		t.Fatalf("pointer = %q, want %q after the rollback", tables.current[7], second)
 	}
 }

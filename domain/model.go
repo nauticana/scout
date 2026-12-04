@@ -20,8 +20,11 @@ type ModelRequest struct {
 	ComplexitySignals map[string]float64
 	// Instructions go in the vendor's system slot, never merged into Prompt or
 	// Messages; they count as input and pass the input guardrails like the prompt.
-	Instructions    []byte
-	Prompt          []byte
+	Instructions []byte
+	Prompt       []byte
+	// Media is the stored images and videos the model reads with Prompt; each requires its
+	// input capability of the route, and the gateway resolves its access URL.
+	Media           []MediaReference
 	MaxOutputTokens int64
 	// RequiredCapabilities names model capabilities the request cannot do without.
 	RequiredCapabilities []ModelCapability
@@ -56,12 +59,23 @@ type ModelRequest struct {
 	Assurance WorkingSetAssurance
 }
 
+// InputMedia lists the media the request hands the model, the prompt's first.
+func (request ModelRequest) InputMedia() []MediaReference {
+	media := request.Media
+	for _, message := range request.Messages {
+		if len(message.Media) > 0 {
+			media = append(media[:len(media):len(media)], message.Media...)
+		}
+	}
+	return media
+}
+
 // ModelCapability is a seeded model_capability code: one modality or feature a model serves.
 type ModelCapability string
 
 // Model capabilities. Text, Image, and Video are the modalities Studio assigns;
-// the rest are route capabilities a request can require. Tools and a constrained
-// Output imply theirs, so a caller cannot forget to ask.
+// the rest are route capabilities a request can require. Tools, a constrained
+// Output, and input media imply theirs, so a caller cannot forget to ask.
 const (
 	CapabilityText  ModelCapability = "TX"
 	CapabilityImage ModelCapability = "IM"
@@ -77,6 +91,9 @@ const (
 	CapabilityEmbeddings ModelCapability = "EM"
 	// CapabilityPromptCache marks a route that serves a request's Instructions prefix from a vendor cache.
 	CapabilityPromptCache ModelCapability = "PC"
+	// CapabilityImageInput and CapabilityVideoInput mark a route that reads an image or a video.
+	CapabilityImageInput ModelCapability = "II"
+	CapabilityVideoInput ModelCapability = "VI"
 )
 
 // ModelProtocol is the wire protocol Scout speaks to a model provider.
@@ -108,7 +125,8 @@ type ModelEndpoint struct {
 func (capability ModelCapability) Valid() bool {
 	switch capability {
 	case CapabilityText, CapabilityImage, CapabilityVideo, CapabilityTools, CapabilitySampling,
-		CapabilityStructuredOutput, CapabilityWebSearch, CapabilityEmbeddings, CapabilityPromptCache:
+		CapabilityStructuredOutput, CapabilityWebSearch, CapabilityEmbeddings, CapabilityPromptCache,
+		CapabilityImageInput, CapabilityVideoInput:
 		return true
 	default:
 		return false
@@ -245,10 +263,12 @@ const (
 )
 
 // ModelMessage is one provider-neutral conversation entry. An assistant message
-// carries Text and ToolCalls; a tool message carries Observations.
+// carries Text and ToolCalls; a tool message carries Observations; only a user
+// message carries Media.
 type ModelMessage struct {
 	Role         ModelRole
 	Text         []byte
+	Media        []MediaReference
 	ToolCalls    []ModelToolCall
 	Observations []ModelToolObservation
 }

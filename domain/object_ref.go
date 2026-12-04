@@ -13,6 +13,21 @@ type ObjectRef struct {
 	Digest string
 }
 
+// Validate rejects a reference whose URI is not an object address or whose Digest is not
+// 64 lowercase hex digits of SHA-256.
+func (ref ObjectRef) Validate() error {
+	if _, err := ParseObjectAddress(ref.URI); err != nil {
+		return err
+	}
+	if strings.ContainsAny(ref.URI, " \t\r\n") {
+		return fmt.Errorf("%w: object URI %q carries whitespace", ErrValidation, ref.URI)
+	}
+	if len(ref.Digest) != 64 || strings.Trim(ref.Digest, "0123456789abcdef") != "" {
+		return fmt.Errorf("%w: object %q needs a SHA-256 hex digest", ErrValidation, ref.URI)
+	}
+	return nil
+}
+
 // ObjectAddress is the parsed form of an ObjectRef URI, "<scheme>://<bucket>/<key>".
 // The bucket is path-escaped so a file-storage bucket naming a directory stays one segment.
 type ObjectAddress struct {

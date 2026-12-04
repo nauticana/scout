@@ -236,6 +236,9 @@ seeds:
       - [agent_guardrail_classifier_provider, string, true, "", "Provider of the guardrail classifier model; empty together with the model composes none"]
       - [agent_guardrail_classifier_model, string, true, "", "Model of the guardrail classifier; set together with its provider"]
       - [agent_guardrail_classifier_max_tokens, int, true, "1024", "Output tokens of one guardrail classifier verdict (1..65536); 0 takes 1024"]
+      - [agent_media_image_tokens, int, true, "1024", "Estimated input tokens of one image (1..1048576); 0 takes 1024"]
+      - [agent_media_video_tokens_per_second, int, true, "300", "Estimated input tokens of one second of video (1..65536); 0 takes 300"]
+      - [agent_media_url_seconds, int, true, "900", "Lifetime of a media access URL in seconds (1..604800); 0 takes 900"]
       - [agent_working_set_max_tokens, int, true, "8000", "Token budget of one turn's working set; required context beyond it fails the turn (1..1048576); 0 takes 8000"]
   - table: authorization_object
     columns: [id, caption]

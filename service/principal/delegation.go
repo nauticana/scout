@@ -3,15 +3,18 @@ package principal
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nauticana/keel/common"
+	keelmodel "github.com/nauticana/keel/model"
 	keelport "github.com/nauticana/keel/port"
 
 	"github.com/nauticana/scout/contract"
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/internal/changelog"
 )
 
 const (
@@ -20,6 +23,8 @@ const (
 	qGrantRevoke   = "scout_delegation_grant_revoke"
 	qGrantsGrantee = "scout_delegation_grants_grantee"
 	qGrantsAgent   = "scout_delegation_grants_agent"
+
+	delegationGrantTable = "delegation_grant"
 
 	grantColumns = `grant_id, grantor_kind, grantor_user_id, grantor_agent_id, grantee_agent_id,
        action_scope, max_depth, budget_minor_units, currency_code, approval_required, begda, endda, revoked_at`
@@ -30,7 +35,8 @@ var delegationQueries = map[string]string{
 INSERT INTO delegation_grant
        (partner_id, grant_id, grantor_kind, grantor_user_id, grantor_agent_id, grantee_agent_id,
         action_scope, max_depth, budget_minor_units, currency_code, approval_required, begda, endda, granted_by)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING grant_id`,
 	qGrantGet: `
 SELECT ` + grantColumns + `
   FROM delegation_grant
@@ -39,7 +45,7 @@ SELECT ` + grantColumns + `
 UPDATE delegation_grant
    SET revoked_at = CURRENT_TIMESTAMP, endda = COALESCE(endda, CURRENT_TIMESTAMP)
  WHERE partner_id = ? AND grant_id = ? AND revoked_at IS NULL
-RETURNING grant_id`,
+RETURNING grant_id, revoked_at, endda`,
 	qGrantsGrantee: `
 SELECT ` + grantColumns + `
   FROM delegation_grant
@@ -103,10 +109,18 @@ func (g *TableGrants) Put(ctx context.Context, grant domain.DelegationGrant) err
 	if grant.BudgetMinorUnits > 0 {
 		budget, currency = grant.BudgetMinorUnits, grant.Currency
 	}
-	_, err := g.qs.Query(context.WithoutCancel(ctx), qGrantPut, grant.TenantID, grant.GrantID,
-		string(grant.Grantor.Kind), grantorUser, grantorAgent,
-		grant.Grantee.ID, grant.ActionScope, grant.MaxDepth,
-		budget, currency, grant.ApprovalRequired, grant.ValidFrom, nullTime(grant.ValidTo), nil)
+	_, err := (changelog.Recorder{DB: g.DB}).Write(context.WithoutCancel(ctx), g.qs, delegationQueries, "put delegation grant", delegationGrantTable, qGrantPut,
+		[]any{grant.TenantID, grant.GrantID, string(grant.Grantor.Kind), grantorUser, grantorAgent,
+			grant.Grantee.ID, grant.ActionScope, grant.MaxDepth,
+			budget, currency, grant.ApprovalRequired, grant.ValidFrom, nullTime(grant.ValidTo), nil},
+		func([]any) keelmodel.TableChangeLog {
+			return keelmodel.TableChangeLog{TableName: delegationGrantTable, Action: keelmodel.ChangeInsert, PartnerID: grant.TenantID,
+				RecordKey: strconv.FormatInt(grant.TenantID, 10) + "/" + grant.GrantID,
+				NewData: map[string]any{"partner_id": grant.TenantID, "grant_id": grant.GrantID, "grantor_kind": string(grant.Grantor.Kind),
+					"grantor_id": grant.Grantor.ID, "grantee_agent_id": grant.Grantee.ID, "action_scope": grant.ActionScope, "max_depth": grant.MaxDepth,
+					"budget_minor_units": budget, "currency_code": currency, "approval_required": grant.ApprovalRequired,
+					"begda": grant.ValidFrom, "endda": nullTime(grant.ValidTo)}}
+		})
 	if err != nil {
 		return fmt.Errorf("put delegation grant: %w", err)
 	}
@@ -134,7 +148,13 @@ func (g *TableGrants) Revoke(ctx context.Context, tenantID int64, grantID, _ str
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
-	revoked, err := g.qs.Query(ctx, qGrantRevoke, tenantID, grantID)
+	revoked, err := (changelog.Recorder{DB: g.DB}).Write(ctx, g.qs, delegationQueries, "revoke delegation grant", delegationGrantTable, qGrantRevoke,
+		[]any{tenantID, grantID}, func(row []any) keelmodel.TableChangeLog {
+			return keelmodel.TableChangeLog{TableName: delegationGrantTable, Action: keelmodel.ChangeUpdate, PartnerID: tenantID,
+				RecordKey: strconv.FormatInt(tenantID, 10) + "/" + grantID,
+				OldData:   map[string]any{"revoked_at": nil},
+				NewData:   map[string]any{"revoked_at": row[1], "endda": row[2]}}
+		})
 	if err != nil {
 		return fmt.Errorf("revoke delegation grant: %w", err)
 	}

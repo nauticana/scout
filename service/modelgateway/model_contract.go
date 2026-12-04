@@ -14,7 +14,7 @@ import (
 )
 
 // RequiredCapabilities is what a route must declare to serve the request: the
-// explicit list plus what offered tools and a constrained output imply.
+// explicit list plus what offered tools, a constrained output, and input media imply.
 func RequiredCapabilities(request domain.ModelRequest) []domain.ModelCapability {
 	required := slices.Clone(request.RequiredCapabilities)
 	if len(request.Tools) > 0 && !slices.Contains(required, domain.CapabilityTools) {
@@ -28,6 +28,11 @@ func RequiredCapabilities(request domain.ModelRequest) []domain.ModelCapability 
 	}
 	if request.Temperature != nil && !slices.Contains(required, domain.CapabilitySampling) {
 		required = append(required, domain.CapabilitySampling)
+	}
+	for _, media := range request.InputMedia() {
+		if capability, err := media.InputCapability(); err == nil && !slices.Contains(required, capability) {
+			required = append(required, capability)
+		}
 	}
 	return required
 }
@@ -59,6 +64,11 @@ func compileModelContract(request domain.ModelRequest) (*modelContract, error) {
 	if request.Temperature != nil && (math.IsNaN(*request.Temperature) || math.IsInf(*request.Temperature, 0) || *request.Temperature < 0 || *request.Temperature > 2) {
 		return nil, fmt.Errorf("%w: temperature must be between 0 and 2", domain.ErrValidation)
 	}
+	for _, media := range request.Media {
+		if err := media.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	compiled := &modelContract{
 		tools:       make(map[string]*jsonschema.Schema, len(request.Tools)),
 		usedCallIDs: make(map[string]struct{}),
@@ -79,6 +89,14 @@ func compileModelContract(request domain.ModelRequest) (*modelContract, error) {
 	}
 	pending := make(map[string]string)
 	for _, message := range request.Messages {
+		if len(message.Media) > 0 && message.Role != domain.ModelRoleUser {
+			return nil, fmt.Errorf("%w: only user messages carry media", domain.ErrValidation)
+		}
+		for _, media := range message.Media {
+			if err := media.Validate(); err != nil {
+				return nil, err
+			}
+		}
 		switch message.Role {
 		case domain.ModelRoleUser:
 			if len(message.ToolCalls) > 0 || len(message.Observations) > 0 {

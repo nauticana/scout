@@ -8,15 +8,19 @@ import (
 	"strings"
 	"sync"
 
+	keelmodel "github.com/nauticana/keel/model"
 	"github.com/nauticana/keel/port"
 
 	"github.com/nauticana/scout/contract"
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/internal/changelog"
 )
 
 const (
 	qEgressRuleMatch  = "scout_tool_egress_rule_match"
 	qEgressRuleInsert = "scout_tool_egress_rule_insert"
+
+	egressRuleTable = "tool_egress_rule"
 )
 
 var egressPolicyQueries = map[string]string{
@@ -28,7 +32,8 @@ SELECT 1
 	qEgressRuleInsert: `
 INSERT INTO tool_egress_rule (partner_id, tool_id, tool_version, protocol, host, port)
 VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT (partner_id, tool_id, tool_version, protocol, host, port) DO NOTHING`,
+ON CONFLICT (partner_id, tool_id, tool_version, protocol, host, port) DO NOTHING
+RETURNING host`,
 }
 
 // TableEgressPolicy admits a destination only when the tenant holds the tool version's
@@ -113,7 +118,13 @@ func (policy *TableEgressPolicy) Allow(ctx context.Context, tenantID int64, tool
 	if err = policy.init(ctx); err != nil {
 		return err
 	}
-	if _, err = policy.qs.Query(ctx, qEgressRuleInsert, tenantID, tool.ToolID, tool.Version, target.protocol, target.host, target.port); err != nil {
+	if _, err = (changelog.Recorder{DB: policy.DB}).Write(ctx, policy.qs, egressPolicyQueries, "allow tool egress", egressRuleTable, qEgressRuleInsert,
+		[]any{tenantID, tool.ToolID, tool.Version, target.protocol, target.host, target.port}, func([]any) keelmodel.TableChangeLog {
+			return keelmodel.TableChangeLog{TableName: egressRuleTable, Action: keelmodel.ChangeInsert, PartnerID: tenantID,
+				RecordKey: strings.Join([]string{strconv.FormatInt(tenantID, 10), tool.ToolID, tool.Version, target.protocol, target.host, strconv.Itoa(target.port)}, "/"),
+				NewData: map[string]any{"partner_id": tenantID, "tool_id": tool.ToolID, "tool_version": tool.Version,
+					"protocol": target.protocol, "host": target.host, "port": target.port}}
+		}); err != nil {
 		return fmt.Errorf("allow egress of %s@%s: %w", tool.ToolID, tool.Version, err)
 	}
 	return nil

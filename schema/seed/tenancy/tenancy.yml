@@ -19,3 +19,7 @@ seeds:
     rows:
       - [tenant_quota, cost_limit_minor_units, currency_code]
       - [tenant_runtime_policy, max_cost_minor_units, cost_currency_code]
+  - table: table_setting
+    columns: [table_name, log_changes]
+    rows:
+      - [tenant_quota, true]

@@ -19,3 +19,8 @@ seeds:
     columns: [constraint_name, lookup_style, display_column]
     rows:
       - [outcome_audit_events, D, description]
+  - table: table_setting
+    columns: [table_name, log_changes]
+    rows:
+      - [platform_current_restriction, true]
+      - [tenant_current_restriction, true]

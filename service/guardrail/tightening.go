@@ -145,6 +145,21 @@ func looserParams(kind domain.GuardrailRuleKind, parent, child ruleParams) strin
 				return fmt.Sprintf("no longer asks approval for tool %q", tool)
 			}
 		}
+	case domain.GuardrailKindMediaAllowlist:
+		allowed := toSet(parent.ContentTypes, false)
+		for _, contentType := range child.ContentTypes {
+			kind, _, _ := strings.Cut(strings.TrimSpace(contentType), "/")
+			_, listed := allowed[strings.TrimSpace(contentType)]
+			if _, wildcard := allowed[kind+"/*"]; !listed && !wildcard {
+				return fmt.Sprintf("allows content type %q", contentType)
+			}
+		}
+		ceilings := child.mediaLimits()
+		for index, inherited := range parent.mediaLimits() {
+			if inherited.value != nil && (ceilings[index].value == nil || *ceilings[index].value > *inherited.value) {
+				return "raises " + inherited.name
+			}
+		}
 	default:
 		if threshold(child) > threshold(parent) {
 			return "raises its classifier threshold"

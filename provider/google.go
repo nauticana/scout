@@ -120,6 +120,9 @@ func (p *Google) contentParams(request domain.ModelRequest) ([]*genai.Content, *
 	if err := checkOutputMode(GoogleProviderID, request.Output); err != nil {
 		return nil, nil, err
 	}
+	if err := checkMedia(GoogleProviderID, request, domain.CapabilityImageInput, domain.CapabilityVideoInput); err != nil {
+		return nil, nil, err
+	}
 	config := &genai.GenerateContentConfig{MaxOutputTokens: int32(maxOutputTokens(request))}
 	if temperature := sampling(p.Temperature, request); temperature != nil {
 		config.Temperature = new(float32(*temperature))
@@ -175,6 +178,9 @@ func googleContent(message domain.ModelMessage) (*genai.Content, error) {
 	parts := make([]*genai.Part, 0, 1+len(message.ToolCalls)+len(message.Observations))
 	if len(message.Text) > 0 {
 		parts = append(parts, genai.NewPartFromText(string(message.Text)))
+	}
+	for _, media := range message.Media {
+		parts = append(parts, genai.NewPartFromURI(media.AccessURL, media.ContentType))
 	}
 	for _, call := range message.ToolCalls {
 		var args map[string]any

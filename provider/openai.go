@@ -108,6 +108,9 @@ func (p *OpenAI) completionParams(selection domain.ModelSelection, request domai
 	if err := checkOutputMode(p.id(), request.Output); err != nil {
 		return openai.ChatCompletionNewParams{}, err
 	}
+	if err := checkMedia(p.id(), request, domain.CapabilityImageInput); err != nil {
+		return openai.ChatCompletionNewParams{}, err
+	}
 	params := openai.ChatCompletionNewParams{
 		Model:     selection.Model,
 		MaxTokens: openai.Int(maxOutputTokens(request)),
@@ -200,7 +203,17 @@ func openAIMessages(message domain.ModelMessage) []openai.ChatCompletionMessageP
 		}
 		return messages
 	}
-	return []openai.ChatCompletionMessageParamUnion{openai.UserMessage(string(message.Text))}
+	if len(message.Media) == 0 {
+		return []openai.ChatCompletionMessageParamUnion{openai.UserMessage(string(message.Text))}
+	}
+	parts := make([]openai.ChatCompletionContentPartUnionParam, 0, 1+len(message.Media))
+	if len(message.Text) > 0 {
+		parts = append(parts, openai.TextContentPart(string(message.Text)))
+	}
+	for _, media := range message.Media {
+		parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{URL: media.AccessURL}))
+	}
+	return []openai.ChatCompletionMessageParamUnion{openai.UserMessage(parts)}
 }
 
 func openAIResult(provider string, resp *openai.ChatCompletion, request domain.ModelRequest) (domain.ModelResult, error) {

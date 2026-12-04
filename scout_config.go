@@ -200,6 +200,9 @@ const (
 	agent_guardrail_classifier_provider   = "agent_guardrail_classifier_provider"
 	agent_guardrail_classifier_model      = "agent_guardrail_classifier_model"
 	agent_guardrail_classifier_max_tokens = "agent_guardrail_classifier_max_tokens"
+	agent_media_image_tokens              = "agent_media_image_tokens"
+	agent_media_video_tokens_per_second   = "agent_media_video_tokens_per_second"
+	agent_media_url_seconds               = "agent_media_url_seconds"
 )
 
 var _ keelconfig.ApplicationConfig = (*ScoutConfig)(nil)
@@ -410,6 +413,9 @@ type ScoutConfig struct {
 	AgentGuardrailClassifierProvider  string   // agent_guardrail_classifier_provider (none) Provider of the guardrail classifier model; empty with the model composes none
 	AgentGuardrailClassifierModel     string   // agent_guardrail_classifier_model (none) Model of the guardrail classifier
 	AgentGuardrailClassifierMaxTokens int      // agent_guardrail_classifier_max_tokens 1024 Output tokens of one classifier verdict (1..65536); 0 takes 1024
+	AgentMediaImageTokens             int      // agent_media_image_tokens 1024 Estimated input tokens of one image (1..1048576); 0 takes 1024
+	AgentMediaVideoTokensPerSecond    int      // agent_media_video_tokens_per_second 300 Estimated input tokens of one second of video (1..65536); 0 takes 300
+	AgentMediaURLSeconds              int      // agent_media_url_seconds 900 Lifetime of a media access URL in seconds (1..604800); 0 takes 900
 }
 
 // maxModelEndpointBytes bounds agent_model_endpoint_max_bytes: 1 GiB.
@@ -427,6 +433,14 @@ func (c *ScoutConfig) modelFlagErrors() error {
 	var errs []error
 	if c.AgentModelEndpointMaxBytes < 0 || c.AgentModelEndpointMaxBytes > maxModelEndpointBytes {
 		errs = append(errs, fmt.Errorf("%s: %d is outside 0..%d; 0 takes the default", agent_model_endpoint_max_bytes, c.AgentModelEndpointMaxBytes, maxModelEndpointBytes))
+	}
+	for _, bound := range []struct {
+		flag       string
+		value, max int
+	}{{agent_media_image_tokens, c.AgentMediaImageTokens, 1 << 20}, {agent_media_video_tokens_per_second, c.AgentMediaVideoTokensPerSecond, 65536}, {agent_media_url_seconds, c.AgentMediaURLSeconds, 604800}} {
+		if bound.value < 0 || bound.value > bound.max {
+			errs = append(errs, fmt.Errorf("%s: %d is outside 0..%d; 0 takes the default", bound.flag, bound.value, bound.max))
+		}
 	}
 	if c.AgentGuardrailClassifierMaxTokens < 0 || c.AgentGuardrailClassifierMaxTokens > 65536 {
 		errs = append(errs, fmt.Errorf("%s: %d is outside 0..65536; 0 takes the default", agent_guardrail_classifier_max_tokens, c.AgentGuardrailClassifierMaxTokens))
@@ -704,6 +718,9 @@ func (c *ScoutConfig) Apply(rows keelconfig.ConfigRows) error {
 	c.AgentGuardrailClassifierProvider = strings.TrimSpace(c.String(rows, agent_guardrail_classifier_provider))
 	c.AgentGuardrailClassifierModel = strings.TrimSpace(c.String(rows, agent_guardrail_classifier_model))
 	c.AgentGuardrailClassifierMaxTokens = c.Int(rows, agent_guardrail_classifier_max_tokens)
+	c.AgentMediaImageTokens = c.Int(rows, agent_media_image_tokens)
+	c.AgentMediaVideoTokensPerSecond = c.Int(rows, agent_media_video_tokens_per_second)
+	c.AgentMediaURLSeconds = c.Int(rows, agent_media_url_seconds)
 	limitErr := c.limitFlagErrors()
 	required, err := governanceFields(c.String(rows, agent_governance_required_fields))
 	c.AgentGovernanceRequiredFields = required

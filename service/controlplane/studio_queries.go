@@ -140,7 +140,8 @@ SELECT COALESCE(MAX(CASE WHEN agent_version ~ '^[0-9]+$' THEN CAST(agent_version
 	qStudioGrantModel: `
 INSERT INTO tenant_model_access (partner_id, provider_id, model_id, priority_class_code)
 VALUES (?, ?, ?, ` + sqlPriorityStandard + `)
-ON CONFLICT (partner_id, provider_id, model_id) DO NOTHING`,
+ON CONFLICT (partner_id, provider_id, model_id) DO NOTHING
+RETURNING priority_class_code`,
 	qStudioInsertVersion: `
 INSERT INTO agent_version
        (partner_id, agent_id, agent_version, definition, definition_digest, draft_revision,

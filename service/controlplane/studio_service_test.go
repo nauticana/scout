@@ -44,7 +44,20 @@ func (*studioQueryFake) Rollback(context.Context) error { return nil }
 
 type studioDBFake struct {
 	keelport.DatabaseRepository
-	qs *studioQueryFake
+	qs      *studioQueryFake
+	changes *fake.ChangeLog
+}
+
+// GetTableDefinition marks every table as logging changes when the fake holds a change log.
+func (f studioDBFake) GetTableDefinition(name string) *keelmodel.TableDefinition {
+	return &keelmodel.TableDefinition{TableName: name, LogChanges: f.changes != nil}
+}
+
+func (f studioDBFake) ChangeLog() keelport.TableLogger {
+	if f.changes == nil {
+		return nil
+	}
+	return f.changes
 }
 
 func (f studioDBFake) GetQueryService(context.Context, map[string]string) keelport.QueryService {

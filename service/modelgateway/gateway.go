@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,7 +37,11 @@ type Gateway struct {
 	Signals contract.ServingSignalObserver
 	// PromptTokens estimates prompt work for serving samples; nil uses EstimatePromptTokens.
 	PromptTokens func([]byte) int64
-	Now          func() time.Time
+	// MediaTokens estimates media input for serving samples.
+	MediaTokens MediaTokens
+	// Media resolves the access URL of each media reference; a request carrying media is refused without it.
+	Media contract.MediaResolver
+	Now   func() time.Time
 }
 
 // NewGateway builds a governed provider entry point.
@@ -57,6 +62,7 @@ func (gateway *Gateway) Generate(ctx context.Context, selection domain.ModelSele
 	if err != nil {
 		return domain.ModelResult{}, err
 	}
+	request = call.request
 	provider, err := gateway.Providers.ProviderFor(ctx, selection)
 	if err != nil {
 		call.reject(ctx, err)
@@ -82,6 +88,7 @@ func (gateway *Gateway) Stream(ctx context.Context, selection domain.ModelSelect
 	if err != nil {
 		return nil, err
 	}
+	request = call.request
 	provider, err := gateway.Providers.ProviderFor(ctx, selection)
 	if err != nil {
 		call.reject(ctx, err)
@@ -137,9 +144,14 @@ func (gateway *Gateway) admit(ctx context.Context, selection domain.ModelSelecti
 		}
 	}
 	call := &modelCall{gateway: gateway, selection: selection, request: request, started: gateway.now(), contract: compiled,
-		prefillTokens: inputTokens(gateway.PromptTokens, request)}
+		prefillTokens: inputTokens(gateway.PromptTokens, gateway.MediaTokens, request)}
 	if err := gateway.RateLimiter.AllowModelCall(ctx, request); err != nil {
 		call.admissionRejected(ctx, err)
+		return nil, err
+	}
+	// Media is resolved after the rate limit, so a refused caller costs no storage calls.
+	if call.request, err = gateway.resolveMedia(ctx, request); err != nil {
+		call.reject(ctx, err)
 		return nil, err
 	}
 	return call, nil
@@ -166,3 +178,38 @@ func (gateway *Gateway) acquire(ctx context.Context, call *modelCall, selection 
 }
 
 var _ contract.ModelGateway = (*Gateway)(nil)
+
+// resolveMedia gives every media reference its access URL on a copy of the request.
+func (gateway *Gateway) resolveMedia(ctx context.Context, request domain.ModelRequest) (domain.ModelRequest, error) {
+	if len(request.InputMedia()) == 0 {
+		return request, nil
+	}
+	if gateway.Media == nil {
+		return request, fmt.Errorf("%w: no media resolver to read input media", domain.ErrCapabilityUnsupported)
+	}
+	resolve := func(media []domain.MediaReference) ([]domain.MediaReference, error) {
+		resolved := slices.Clone(media)
+		for index := range resolved {
+			accessURL, err := gateway.Media.ResolveMedia(ctx, request.TenantContext, resolved[index])
+			if err == nil && strings.TrimSpace(accessURL) == "" {
+				err = fmt.Errorf("%w: media resolver returned no access URL", domain.ErrNotReady)
+			}
+			if err != nil {
+				return nil, err
+			}
+			resolved[index].AccessURL = accessURL
+		}
+		return resolved, nil
+	}
+	var err error
+	if request.Media, err = resolve(request.Media); err != nil {
+		return request, err
+	}
+	request.Messages = slices.Clone(request.Messages)
+	for index := range request.Messages {
+		if request.Messages[index].Media, err = resolve(request.Messages[index].Media); err != nil {
+			return request, err
+		}
+	}
+	return request, nil
+}

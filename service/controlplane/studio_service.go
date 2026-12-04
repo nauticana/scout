@@ -669,8 +669,8 @@ func (s *StudioService) Publish(ctx context.Context, actor domain.StudioActor, r
 			return err
 		}
 		for _, reference := range selectedModels(definition.Models) {
-			if _, err := tx.Query(ctx, qStudioGrantModel, actor.TenantID, reference.ProviderID, reference.ModelID); err != nil {
-				return fmt.Errorf("grant model %s/%s: %w", reference.ProviderID, reference.ModelID, err)
+			if err := (modelAccessChange{tenantID: actor.TenantID, reference: reference}).grantTx(ctx, s.DB, tx, qStudioGrantModel); err != nil {
+				return err
 			}
 		}
 		active, detail, activation, err := s.deployOrSchedule(ctx, tx, actor, definition, request)

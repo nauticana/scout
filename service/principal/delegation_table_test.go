@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	keelmodel "github.com/nauticana/keel/model"
+
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/fake"
 )
 
 // A stored grant reads back as written: the select lists the inserted columns in order, and the
@@ -40,5 +43,36 @@ func TestTableGrantsRoundTripsAGrant(t *testing.T) {
 	grant.Grantee.Kind = domain.PrincipalHuman
 	if err = grants.Put(ctx, grant); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("a human grantee: want ErrValidation, got %v", err)
+	}
+}
+
+func TestTableGrantsRecordsAGrantAndItsRevocation(t *testing.T) {
+	query := &authQueryFake{rows: [][]any{{"G-1", "2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z"}}}
+	log := &fake.ChangeLog{}
+	grants := &TableGrants{DB: authDBFake{query: query, changes: log}}
+	ctx := context.Background()
+	grant := domain.DelegationGrant{TenantID: 7, GrantID: "G-1",
+		Grantor: domain.PrincipalRef{Kind: domain.PrincipalHuman, ID: "42"}, Grantee: domain.PrincipalRef{Kind: domain.PrincipalAgent, ID: "writer-a"},
+		ActionScope: "draft.*", MaxDepth: 2, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+	if err := grants.Put(ctx, grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Revoke(ctx, 7, "G-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Changes) != 2 {
+		t.Fatalf("changes = %+v", log.Changes)
+	}
+	put, revoke := log.Changes[0], log.Changes[1]
+	if put.TableName != "delegation_grant" || put.Action != keelmodel.ChangeInsert || put.RecordKey != "7/G-1" || put.PartnerID != 7 ||
+		put.NewData["grantee_agent_id"] != "writer-a" || put.NewData["action_scope"] != "draft.*" {
+		t.Fatalf("put = %+v", put)
+	}
+	if revoke.Action != keelmodel.ChangeUpdate || revoke.RecordKey != "7/G-1" || revoke.NewData["revoked_at"] == nil || revoke.OldData["revoked_at"] != nil {
+		t.Fatalf("revoke = %+v", revoke)
+	}
+	log.Err = errors.New("log down")
+	if err := grants.Revoke(ctx, 7, "G-1", ""); !errors.Is(err, log.Err) {
+		t.Fatalf("error = %v, want the record failure", err)
 	}
 }

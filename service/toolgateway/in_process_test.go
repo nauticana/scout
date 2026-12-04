@@ -87,6 +87,26 @@ type egressRuleFake struct {
 	keelport.DatabaseRepository
 	allowed  map[string]bool
 	inserted *[][]any
+	changes  *fake.ChangeLog
+}
+
+func (db egressRuleFake) BeginTx(context.Context, map[string]string) (keelport.TxQueryService, error) {
+	return db, nil
+}
+
+func (egressRuleFake) Commit(context.Context) error   { return nil }
+func (egressRuleFake) Rollback(context.Context) error { return nil }
+
+// GetTableDefinition marks every table as logging changes when the fake holds a change log.
+func (db egressRuleFake) GetTableDefinition(name string) *keelmodel.TableDefinition {
+	return &keelmodel.TableDefinition{TableName: name, LogChanges: db.changes != nil}
+}
+
+func (db egressRuleFake) ChangeLog() keelport.TableLogger {
+	if db.changes == nil {
+		return nil
+	}
+	return db.changes
 }
 
 func (db egressRuleFake) GetQueryService(context.Context, map[string]string) keelport.QueryService {
@@ -96,7 +116,7 @@ func (db egressRuleFake) GetQueryService(context.Context, map[string]string) kee
 func (db egressRuleFake) Query(_ context.Context, name string, args ...any) (*keelmodel.QueryResult, error) {
 	if name == qEgressRuleInsert {
 		*db.inserted = append(*db.inserted, args)
-		return &keelmodel.QueryResult{}, nil
+		return &keelmodel.QueryResult{Rows: [][]any{{args[4]}}}, nil
 	}
 	if args[1] == "search" && args[2] == "v1" && db.allowed[args[3].(string)+"://"+args[4].(string)] && args[5].(int) == 443 {
 		return &keelmodel.QueryResult{Rows: [][]any{{1}}}, nil
@@ -160,5 +180,18 @@ func TestGatewayStopsAtTheToolsOwnAttemptCeiling(t *testing.T) {
 	gateway.Retry = RetryPolicy{MaxAttempts: 5}
 	if _, err := gateway.Invoke(context.Background(), validToolCall()); err == nil || attempts != 2 {
 		t.Fatalf("attempts = %d (err %v), want the tool's ceiling of 2", attempts, err)
+	}
+}
+
+func TestTableEgressPolicyRecordsANewRule(t *testing.T) {
+	var inserted [][]any
+	log := &fake.ChangeLog{}
+	policy := &TableEgressPolicy{DB: egressRuleFake{inserted: &inserted, changes: log}}
+	if err := policy.Allow(context.Background(), 7, domain.ToolReference{ToolID: "search", Version: "v1"}, "https://API.example.com/v1/search"); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Changes) != 1 || log.Changes[0].TableName != "tool_egress_rule" || log.Changes[0].Action != keelmodel.ChangeInsert ||
+		log.Changes[0].RecordKey != "7/search/v1/https/api.example.com/443" || log.Changes[0].NewData["host"] != "api.example.com" {
+		t.Fatalf("changes = %+v", log.Changes)
 	}
 }

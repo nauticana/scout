@@ -15,10 +15,28 @@ import (
 // and Messages continue it.
 func conversation(request domain.ModelRequest) []domain.ModelMessage {
 	messages := make([]domain.ModelMessage, 0, len(request.Messages)+1)
-	if len(request.Prompt) > 0 {
-		messages = append(messages, domain.ModelMessage{Role: domain.ModelRoleUser, Text: request.Prompt})
+	if len(request.Prompt) > 0 || len(request.Media) > 0 {
+		messages = append(messages, domain.ModelMessage{Role: domain.ModelRoleUser, Text: request.Prompt, Media: request.Media})
 	}
 	return append(messages, request.Messages...)
+}
+
+// checkMedia refuses input media the adapter cannot send: a modality its vendor
+// does not read, or a reference the gateway has not resolved to an access URL.
+func checkMedia(provider string, request domain.ModelRequest, readable ...domain.ModelCapability) error {
+	for _, media := range request.InputMedia() {
+		capability, err := media.InputCapability()
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(readable, capability) {
+			return fmt.Errorf("%w: %s adapter cannot read %s input", domain.ErrCapabilityUnsupported, provider, media.ContentType)
+		}
+		if media.AccessURL == "" {
+			return fmt.Errorf("%w: media %q has no access URL; the model gateway resolves one", domain.ErrCapabilityUnsupported, media.URI)
+		}
+	}
+	return nil
 }
 
 func schemaObject(raw []byte) (map[string]any, error) {

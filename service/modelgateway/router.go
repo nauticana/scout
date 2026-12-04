@@ -50,6 +50,8 @@ type PolicyRouter struct {
 	Audit contract.AuditSink
 	// PromptTokens estimates prompt work; nil uses EstimatePromptTokens.
 	PromptTokens func([]byte) int64
+	// MediaTokens estimates media input.
+	MediaTokens MediaTokens
 	// MaxSnapshotAge is the default freshness bound; a policy may tighten or loosen it.
 	MaxSnapshotAge time.Duration
 	Now            func() time.Time
@@ -186,7 +188,7 @@ func (router *PolicyRouter) load(ctx context.Context, request domain.ModelReques
 		maxAge:    router.MaxSnapshotAge,
 		now:       router.now(),
 		excluded:  make(map[string]struct{}, len(excludedRouteIDs)+len(request.ExcludedRouteIDs)),
-		prompt:    inputTokens(router.PromptTokens, request),
+		prompt:    inputTokens(router.PromptTokens, router.MediaTokens, request),
 	}
 	if policy.MaxSnapshotAge > 0 {
 		inputs.maxAge = policy.MaxSnapshotAge

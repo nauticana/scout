@@ -37,7 +37,9 @@ type HedgingGateway struct {
 	// Enabled is the kill switch; nil means enabled.
 	Enabled      func() bool
 	PromptTokens func([]byte) int64
-	Now          func() time.Time
+	// MediaTokens estimates media input.
+	MediaTokens MediaTokens
+	Now         func() time.Time
 
 	once     sync.Once
 	lifetime context.Context
@@ -98,7 +100,7 @@ type attempt struct {
 // budget is the shared reservation policy, so a hedged attempt is estimated and
 // settled exactly as a directly budgeted call is.
 func (gateway *HedgingGateway) budget() modelBudget {
-	return modelBudget{budgets: gateway.Budgets, pricer: gateway.Pricer, promptTokens: gateway.PromptTokens}
+	return modelBudget{budgets: gateway.Budgets, pricer: gateway.Pricer, promptTokens: gateway.PromptTokens, mediaTokens: gateway.MediaTokens}
 }
 
 // start reserves the attempt's budget and binds its context to the caller and gateway lifetime.

@@ -19,12 +19,13 @@ type modelBudget struct {
 	budgets      contract.TenantBudgetManager
 	pricer       contract.ModelPricer
 	promptTokens func([]byte) int64
+	mediaTokens  MediaTokens
 }
 
 // reserve estimates one model call: its input, its output ceiling, and the
 // grounding searches it may run.
 func (budget modelBudget) reserve(ctx context.Context, requestID string, selection domain.ModelSelection, request domain.ModelRequest) (domain.BudgetReservation, error) {
-	input := inputTokens(budget.promptTokens, request)
+	input := inputTokens(budget.promptTokens, budget.mediaTokens, request)
 	if input > math.MaxInt64-request.MaxOutputTokens {
 		return domain.BudgetReservation{}, fmt.Errorf("%w: estimated model tokens overflow", domain.ErrValidation)
 	}
@@ -101,6 +102,8 @@ type BudgetedGateway struct {
 	Pricer contract.ModelPricer
 	// PromptTokens estimates prompt work; nil uses EstimatePromptTokens.
 	PromptTokens func([]byte) int64
+	// MediaTokens estimates media input.
+	MediaTokens MediaTokens
 }
 
 var _ contract.ModelGateway = (*BudgetedGateway)(nil)
@@ -133,7 +136,7 @@ func (gateway *BudgetedGateway) validate(selection domain.ModelSelection, reques
 }
 
 func (gateway *BudgetedGateway) budget() modelBudget {
-	return modelBudget{budgets: gateway.Budgets, pricer: gateway.Pricer, promptTokens: gateway.PromptTokens}
+	return modelBudget{budgets: gateway.Budgets, pricer: gateway.Pricer, promptTokens: gateway.PromptTokens, mediaTokens: gateway.MediaTokens}
 }
 
 // Generate reserves the call's budget, runs it, and settles the confirmed usage.

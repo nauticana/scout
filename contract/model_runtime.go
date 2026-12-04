@@ -18,6 +18,12 @@ type ModelCandidateCatalog interface {
 	CandidatesFor(ctx context.Context, tenant domain.TenantContext) (domain.ModelCandidateSet, error)
 }
 
+// MediaResolver proves a media reference is the tenant's stored object as described and returns
+// a short-lived URL the model vendor reads it from; any mismatch refuses the reference.
+type MediaResolver interface {
+	ResolveMedia(ctx context.Context, tenant domain.TenantContext, media domain.MediaReference) (string, error)
+}
+
 // CapacitySnapshotSource publishes the latest per-route health and queue prediction.
 type CapacitySnapshotSource interface {
 	// Snapshots returns every known route snapshot; missing routes are unknown, not healthy.

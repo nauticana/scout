@@ -416,7 +416,7 @@ Use released module coordinates; never use a local `replace` or filesystem depen
 
 ```bash
 go get github.com/nauticana/scout@<version>
-go get github.com/nauticana/keel@v1.3.18
+go get github.com/nauticana/keel@v1.3.21
 ```
 
 Import Scout contracts and keel infrastructure directly:
@@ -668,13 +668,13 @@ for group in "${keel_groups[@]}"; do
   keel_seed="${keel_seed:+${keel_seed},}${keel}/seed/${group}.yml"
 done
 scout_in="schema/catalog,schema/tenancy,schema/prompt,schema/model,schema/agent,schema/agent_authorization,schema/configuration,schema/approval,schema/tool,schema/execution_graph,schema/knowledge,schema/knowledge_vector,schema/runtime,schema/release,schema/skill,schema/evaluation,schema/memory,schema/mcp_confirmation"
-scout_seed="schema/seed/catalog,schema/seed/tenancy,schema/seed/prompt,schema/seed/model,schema/seed/agent,schema/seed/agent_authorization,schema/seed/configuration,schema/seed/approval,schema/seed/execution_graph,schema/seed/knowledge,schema/seed/runtime,schema/seed/release,schema/seed/skill,schema/seed/evaluation,schema/seed/mcp_confirmation"
+scout_seed="schema/seed/catalog,schema/seed/tenancy,schema/seed/prompt,schema/seed/model,schema/seed/agent,schema/seed/agent_authorization,schema/seed/configuration,schema/seed/approval,schema/seed/tool,schema/seed/execution_graph,schema/seed/knowledge,schema/seed/runtime,schema/seed/release,schema/seed/skill,schema/seed/evaluation,schema/seed/mcp_confirmation"
 
 go tool schemagen -dialect pgsql -input "${keel_in},${scout_in}" -seed "${keel_seed},${scout_seed}" -out build/scout_pgsql.sql
 go tool schemagen -dialect mysql -input "${keel_in},${scout_in}" -out build/scout_mysql.sql
 ```
 
-That full set is 50 selected keel tables and 157 Scout tables; keel's `tenant_management` needs the PostgreSQL `btree_gist` extension, which the generated DDL creates. Drop the modules the product does not use:
+That full set is 52 selected keel tables and 157 Scout tables; keel's `tenant_management` needs the PostgreSQL `btree_gist` extension, which the generated DDL creates. Drop the modules the product does not use:
 
 | Downstream profile | Scout modules | Scout tables |
 |---|---|---:|
@@ -707,7 +707,7 @@ go tool schemagen -dialect pgsql -input "${keel_in},${charter_in},${scout_in}" -
 
 The Charter documents these rows reference must be the ones Charter's keel `DocumentStore` keeps in the same database, so compose `charter.DocumentObjects` over that store, and `charter.UnitScopes`, `charter.PublishSeparation`, and the organization provider over its `Source`.
 
-Seed directories mirror module directories, and only the modules with reference data have one: `catalog`, `tenancy`, `prompt`, `model`, `agent`, `configuration`, `approval`, `execution_graph`, `knowledge`, `runtime`, `release`, `evaluation`, `skill`, and `mcp_confirmation`. Pass only the seed directories whose modules you installed — a seed file inserts into its own module's tables, so seeding a module you did not install produces DDL that fails on apply. Pointing `-seed` at the parent `schema/seed` directory silently seeds nothing, because the generator does not descend into subdirectories.
+Seed directories mirror module directories, and only the modules with reference data have one: `catalog`, `tenancy`, `prompt`, `model`, `agent`, `configuration`, `approval`, `tool`, `execution_graph`, `knowledge`, `runtime`, `release`, `evaluation`, `skill`, and `mcp_confirmation`. Pass only the seed directories whose modules you installed — a seed file inserts into its own module's tables, so seeding a module you did not install produces DDL that fails on apply. Pointing `-seed` at the parent `schema/seed` directory silently seeds nothing, because the generator does not descend into subdirectories.
 
 The explicit input order respects keel's declaration that `tenant_management` depends on `core` and `geo`. Run both commands in CI for whichever profile you ship. The compiler validates table order, foreign-key targets, primary keys, sequences, indexes, and duplicate constraint names before producing DDL. Never commit a dialect-specific SQL file as another schema source.
 
@@ -808,6 +808,22 @@ A published agent asks for grounding through `domain.AgentTask.Search`, which `P
 Searches are priced and metered like tokens: `domain.Usage.SearchQueries` reports what the provider ran, `model_price.search_minor_units` prices it under the `web_search` rate category, `modelgateway.EstimatedSearches` is what the router and the hedge budget reserve before the call, and `usage_event.search_queries` records what was settled.
 
 Scout is not a GPU scheduler. It closes the loop with the serving control plane instead: `ServingSignalCollector` aggregates queued prefill tokens, decode token-seconds, queue-wait percentiles, TTFT and TPOT percentiles, admission rejections, and capacity outcomes per route, and `Flush` hands them to a `ServingSignalExporter` an external autoscaler consumes. A draining route admits nothing new and its running streams end with an explicit partial completion at `DrainDeadline`. See [Serving signals](serving_signals.md).
+
+### Media input
+
+`domain.ModelRequest.Media` hands the model stored images and videos to read with the prompt, and `ModelMessage.Media` does the same on a later user message; no other role carries media. A `domain.MediaReference` is never the bytes: it is the `ObjectRef` of a tenant-scoped object (`<scheme>://bucket/key` and its SHA-256 hex digest), a lowercase `image/*` or `video/*` content type, the size in bytes, and for a video its duration in milliseconds. The gateway refuses a malformed reference, and one that arrives with `AccessURL` already set, as `ErrValidation`.
+
+| Step | Behavior |
+|---|---|
+| Routing | Each reference implies `II` (image input) or `VI` (video input) in `modelgateway.RequiredCapabilities`, so a route that does not declare it is `ErrCapabilityUnsupported`. `IM` and `VD` remain the generation capabilities. |
+| Guardrails | `LayeredEnforcer.BeforeModel` refuses a request carrying media unless a blocking `media_allowlist` rule inspects it; see [Guardrails](guardrails.md). |
+| Resolution | `Gateway.Media` (`contract.MediaResolver`) proves each reference and returns the short-lived URL the vendor reads it from, set as `AccessURL` on the gateway's copy of the request. Without a resolver the request is `ErrCapabilityUnsupported`. |
+| Estimate | `modelgateway.MediaTokens` adds the media to the input estimate that routing and budget reservation use, from `agent_media_image_tokens` and `agent_media_video_tokens_per_second`; a started second of video counts whole. |
+| Usage | The provider's reported input tokens include the media and settle the call like any input. |
+
+`modelgateway.ObjectMediaResolver{Storage, KeyPrefix, DigestAttribute, URLSeconds}` resolves media kept in one keel object storage bucket. The object must be in that bucket under `KeyPrefix(tenantID)`, hold the referenced size and content type, and carry the referenced digest in its `DigestAttribute` object attribute (default `sha256`), which whoever stores the object records; it then signs a read URL that lives `agent_media_url_seconds`. Another tenant's key is `ErrForbidden`, a missing object `ErrNotFound`, and any mismatch `ErrValidation`. The URL must be one the model vendor can fetch.
+
+The Google adapter sends images and videos by URL; the Anthropic and OpenAI adapters, OpenAI-compatible endpoints included, send images and refuse video. An adapter given media without an access URL refuses it, so media never reaches a vendor around the gateway.
 
 ### Embeddings
 

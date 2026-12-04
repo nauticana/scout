@@ -17,7 +17,7 @@ func TestModelAccessGrantsAndRevokesOneModel(t *testing.T) {
 		t.Fatalf("Grant: %v", err)
 	}
 	granted := query.args[qModelAccessGrant]
-	if len(granted) != 4 || granted[1] != "openai" || granted[2] != "text-embedding-3-small" || granted[3] != string(DefaultPriorityClass) {
+	if len(granted) != 7 || granted[1] != "openai" || granted[2] != "text-embedding-3-small" || granted[3] != string(DefaultPriorityClass) {
 		t.Fatalf("grant args = %v", granted)
 	}
 	if err := access.Grant(ctx, 7, reference, domain.PriorityBatch); err != nil {

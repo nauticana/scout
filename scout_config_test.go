@@ -363,6 +363,9 @@ func scoutConfigRows() keelconfig.ConfigRows {
 		agent_guardrail_classifier_provider:   "",
 		agent_guardrail_classifier_model:      "",
 		agent_guardrail_classifier_max_tokens: "1024",
+		agent_media_image_tokens:              "1024",
+		agent_media_video_tokens_per_second:   "300",
+		agent_media_url_seconds:               "900",
 	}
 	rows := make(keelconfig.ConfigRows, len(defaults))
 	for id, value := range defaults {
@@ -1289,7 +1292,8 @@ func TestModelFlagsParseAndRefuseInvalid(t *testing.T) {
 	if got := cfg.GuardrailClassifierModel(); got != (domain.ModelSelection{Provider: "local", Model: "guard"}) {
 		t.Fatalf("classifier model = %+v", got)
 	}
-	for flag, value := range map[string]string{agent_model_endpoint_max_bytes: "1073741825", agent_guardrail_classifier_model: "only", agent_guardrail_classifier_max_tokens: "65537"} {
+	for flag, value := range map[string]string{agent_model_endpoint_max_bytes: "1073741825", agent_guardrail_classifier_model: "only", agent_guardrail_classifier_max_tokens: "65537",
+		agent_media_image_tokens: "1048577", agent_media_video_tokens_per_second: "-1", agent_media_url_seconds: "604801"} {
 		rows := scoutConfigRows()
 		rows[flag] = keelconfig.ConfigRow{Value: value}
 		if err := (&ScoutConfig{}).Apply(rows); err == nil || !strings.Contains(err.Error(), flag) {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/nauticana/scout/contract"
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/internal/changelog"
 	"github.com/nauticana/scout/internal/txn"
 	"github.com/nauticana/scout/service/observability"
 )
@@ -257,6 +258,19 @@ func (store *TableRestrictionLayers) replace(ctx context.Context, actor domain.P
 	return current, err
 }
 
+// pointerChange is the change-log entry of the current-restriction row moving from previous to digest.
+func (store *TableRestrictionLayers) pointerChange(tenantID int64, previous, digest string) keelmodel.TableChangeLog {
+	change := keelmodel.TableChangeLog{TableName: "platform_current_restriction", RecordKey: "true", Action: keelmodel.ChangeInsert,
+		NewData: map[string]any{"layer_digest": digest}}
+	if tenantID > 0 {
+		change.TableName, change.RecordKey, change.PartnerID = "tenant_current_restriction", strconv.FormatInt(tenantID, 10), tenantID
+	}
+	if previous != "" {
+		change.Action, change.OldData = keelmodel.ChangeUpdate, map[string]any{"layer_digest": previous}
+	}
+	return change
+}
+
 var errLayerRaced = errors.New("restriction layer raced")
 
 // swap stores the version, moves the pointer when it still holds expectedDigest,
@@ -302,6 +316,9 @@ func (store *TableRestrictionLayers) swap(ctx context.Context, tenantID int64, e
 		}
 		if err := store.Audit.RecordTx(ctx, tx, audit); err != nil {
 			return fmt.Errorf("audit restriction layer change: %w", err)
+		}
+		if err := (changelog.Recorder{DB: store.DB}).Record(ctx, store.pointerChange(tenantID, current, digest)); err != nil {
+			return err
 		}
 		current, moved = digest, true
 		return nil

@@ -7,10 +7,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nauticana/keel/common"
+	keelmodel "github.com/nauticana/keel/model"
 	keelport "github.com/nauticana/keel/port"
 
 	"github.com/nauticana/scout/contract"
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/internal/changelog"
 )
 
 const (
@@ -23,10 +26,13 @@ var modelAccessQueries = map[string]string{
 INSERT INTO tenant_model_access (partner_id, provider_id, model_id, priority_class_code)
 VALUES (?, ?, ?, ?)
 ON CONFLICT (partner_id, provider_id, model_id) DO UPDATE
-   SET priority_class_code = EXCLUDED.priority_class_code`,
+   SET priority_class_code = EXCLUDED.priority_class_code
+RETURNING (SELECT priority_class_code FROM tenant_model_access
+            WHERE partner_id = ? AND provider_id = ? AND model_id = ?)`,
 	qModelAccessRevoke: `
 DELETE FROM tenant_model_access
- WHERE partner_id = ? AND provider_id = ? AND model_id = ?`,
+ WHERE partner_id = ? AND provider_id = ? AND model_id = ?
+RETURNING priority_class_code`,
 }
 
 // DefaultPriorityClass is the scheduling class a grant takes when none is named.
@@ -80,7 +86,12 @@ func (access *ModelAccess) Grant(ctx context.Context, tenantID int64, reference 
 	if !priorityClass.Valid() {
 		return fmt.Errorf("%w: priority class %q is not a priority_class code", domain.ErrValidation, priorityClass)
 	}
-	if _, err := access.qs.Query(ctx, qModelAccessGrant, tenantID, reference.ProviderID, reference.ModelID, string(priorityClass)); err != nil {
+	change := modelAccessChange{tenantID: tenantID, reference: reference}
+	if _, err := (changelog.Recorder{DB: access.DB}).Write(ctx, access.qs, modelAccessQueries, "grant model access", modelAccessTable, qModelAccessGrant,
+		[]any{tenantID, reference.ProviderID, reference.ModelID, string(priorityClass), tenantID, reference.ProviderID, reference.ModelID},
+		func(row []any) keelmodel.TableChangeLog {
+			return change.granted(common.AsString(row[0]), string(priorityClass))
+		}); err != nil {
 		return fmt.Errorf("grant model %s/%s to tenant %d: %w", reference.ProviderID, reference.ModelID, tenantID, err)
 	}
 	return nil
@@ -95,7 +106,10 @@ func (access *ModelAccess) Revoke(ctx context.Context, tenantID int64, reference
 	if err := access.init(ctx); err != nil {
 		return err
 	}
-	if _, err := access.qs.Query(ctx, qModelAccessRevoke, tenantID, reference.ProviderID, reference.ModelID); err != nil {
+	change := modelAccessChange{tenantID: tenantID, reference: reference}
+	if _, err := (changelog.Recorder{DB: access.DB}).Write(ctx, access.qs, modelAccessQueries, "revoke model access", modelAccessTable, qModelAccessRevoke,
+		[]any{tenantID, reference.ProviderID, reference.ModelID},
+		func(row []any) keelmodel.TableChangeLog { return change.revoked(common.AsString(row[0])) }); err != nil {
 		return fmt.Errorf("revoke model %s/%s from tenant %d: %w", reference.ProviderID, reference.ModelID, tenantID, err)
 	}
 	return nil

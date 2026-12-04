@@ -43,7 +43,9 @@ groups:
 
   - name: tool
     path: tool
+    seed: seed/tool/tool.yml
     depends_on: [tenancy, agent, agent_authorization]
+    seed_depends_on: [core]
 
   - name: execution_graph
     path: execution_graph

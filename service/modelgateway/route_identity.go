@@ -25,15 +25,14 @@ func promptTokens(estimate func([]byte) int64, prompt []byte) int64 {
 	return max(0, estimate(prompt))
 }
 
-// inputTokens estimates the input a request sends: its instructions and prompt.
-func inputTokens(estimate func([]byte) int64, request domain.ModelRequest) int64 {
+// inputTokens estimates the input a request sends: its instructions, prompt, and media.
+func inputTokens(estimate func([]byte) int64, media MediaTokens, request domain.ModelRequest) int64 {
 	tokens := promptTokens(estimate, request.Prompt)
-	if len(request.Instructions) > 0 {
-		instructions := promptTokens(estimate, request.Instructions)
-		if tokens > math.MaxInt64-instructions {
+	for _, more := range []int64{promptTokens(estimate, request.Instructions), media.Estimate(request.InputMedia())} {
+		if tokens > math.MaxInt64-more {
 			return math.MaxInt64
 		}
-		tokens += instructions
+		tokens += more
 	}
 	return tokens
 }

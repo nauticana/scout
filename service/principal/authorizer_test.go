@@ -10,6 +10,7 @@ import (
 	keelport "github.com/nauticana/keel/port"
 
 	"github.com/nauticana/scout/domain"
+	"github.com/nauticana/scout/fake"
 )
 
 type authQueryFake struct {
@@ -30,7 +31,24 @@ func (*authQueryFake) Rollback(context.Context) error { return nil }
 
 type authDBFake struct {
 	keelport.DatabaseRepository
-	query *authQueryFake
+	query   *authQueryFake
+	changes *fake.ChangeLog
+}
+
+func (db authDBFake) BeginTx(context.Context, map[string]string) (keelport.TxQueryService, error) {
+	return db.query, nil
+}
+
+// GetTableDefinition marks every table as logging changes when the fake holds a change log.
+func (db authDBFake) GetTableDefinition(name string) *keelmodel.TableDefinition {
+	return &keelmodel.TableDefinition{TableName: name, LogChanges: db.changes != nil}
+}
+
+func (db authDBFake) ChangeLog() keelport.TableLogger {
+	if db.changes == nil {
+		return nil
+	}
+	return db.changes
 }
 
 func (db authDBFake) GetQueryService(_ context.Context, queries map[string]string) keelport.QueryService {

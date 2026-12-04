@@ -1,0 +1,8 @@
+comment: Change logging of tool credentials and egress rules
+order: 29
+seeds:
+  - table: table_setting
+    columns: [table_name, log_changes]
+    rows:
+      - [tool_credential_binding, true]
+      - [tool_egress_rule, true]

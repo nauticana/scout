@@ -64,11 +64,14 @@ const (
 	GuardrailKindRegex                    GuardrailRuleKind = "regex"
 	GuardrailKindUntrustedContentMarker   GuardrailRuleKind = "untrusted_content_marker"
 	GuardrailKindIrreversibleToolApproval GuardrailRuleKind = "irreversible_tool_approval"
-	GuardrailKindPII                      GuardrailRuleKind = "pii"
-	GuardrailKindToxicity                 GuardrailRuleKind = "toxicity"
-	GuardrailKindMalware                  GuardrailRuleKind = "malware"
-	GuardrailKindPromptInjection          GuardrailRuleKind = "prompt_injection"
-	GuardrailKindJailbreak                GuardrailRuleKind = "jailbreak"
+	// GuardrailKindMediaAllowlist admits input media by content type, size, duration, and count;
+	// a request carrying media no blocking rule of this kind inspects is refused.
+	GuardrailKindMediaAllowlist  GuardrailRuleKind = "media_allowlist"
+	GuardrailKindPII             GuardrailRuleKind = "pii"
+	GuardrailKindToxicity        GuardrailRuleKind = "toxicity"
+	GuardrailKindMalware         GuardrailRuleKind = "malware"
+	GuardrailKindPromptInjection GuardrailRuleKind = "prompt_injection"
+	GuardrailKindJailbreak       GuardrailRuleKind = "jailbreak"
 )
 
 // GuardrailRule is one versioned policy rule; Params is kind-specific JSON.

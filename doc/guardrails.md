@@ -24,11 +24,19 @@ truncated envelope can never execute.
 Structural kinds are deterministic and implemented here: `max_input_bytes`, `max_output_bytes`,
 `json_schema` (tiny subset: type, properties, required, additionalProperties, items, enum, lengths,
 ranges, maxItems, maxProperties), `tool_allowlist`, `tool_denylist`, `destination_allowlist`, `exact_phrase`,
-`regex` (bounded by a required `max_match_bytes`), `untrusted_content_marker`, and
-`irreversible_tool_approval`. Classifier kinds (`pii`, `toxicity`, `malware`, `prompt_injection`,
+`regex` (bounded by a required `max_match_bytes`), `untrusted_content_marker`,
+`irreversible_tool_approval`, and `media_allowlist`. Classifier kinds (`pii`, `toxicity`, `malware`, `prompt_injection`,
 `jailbreak`) delegate to injected `contract.ClassifierProvider`s, which receive the inspection's
 `GuardrailSubject` beside the kind and content; a rule whose provider is missing fails closed with
 `domain.ErrDegraded` — never silently skipped.
+
+`media_allowlist` is the only rule that inspects a request's input media (`ModelRequest.Media` and
+the media of its messages), which text rules and classifiers cannot read. Its `content_types` lists
+exact lowercase types or `image/*` and `video/*`; optional `max_bytes` and `max_seconds` bound each
+item and `max_items` the request. It runs at the input stage and fires when any item is unlisted or
+over a ceiling. Media is refused unless at least one layer holds a blocking `media_allowlist` rule,
+so a release that declares none accepts no media; a replacement rule may only narrow the types and
+lower or add ceilings.
 
 `guardrail.ModelClassifier` serves all five kinds with one pinned model through the model gateway. Each
 call runs as the subject's tenant and principal under its own request id derived from the subject's, so

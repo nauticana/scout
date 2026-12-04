@@ -557,6 +557,25 @@ The YAML foreign-key definitions are the complete relationship-name registry. Th
 
 Every `BIGINT` minor-units column is money: the owning module's seed names its currency in `column_display_attribute.currency_path`, which keel serves as `TableColumn.CurrencyPath` and the client formats with the `currency` catalog's exponent. Each Scout money column keeps its currency in a sibling column (`currency_code`, or `cost_currency_code` on `tenant_runtime_policy` and `staged_currency_code` on `conversation_turn_detail`), so every path is that column's name; `agent_authorization` has a seed for `delegation_grant.budget_minor_units` alone. keel's seed validation requires a role that reads a money table to read `currency` too, which is why `AGENT_ADMIN` and `AGENT_OPER` hold `TABLE SELECT` on `currency` beside `model_price`.
 
+## Change log
+
+keel's change log records the changes of tables whose `table_setting.log_changes` is set, through whichever `TableLogger` the repository composes; the `table_change_log` table is keel's default. The module seeds set it for the Scout tables that change in place and decide authority, egress, cost, or safety:
+
+| Tables | Module | Governs | Written by |
+|---|---|---|---|
+| `agent_permission` | `agent_authorization` | Agent authority | Generic REST only |
+| `delegation_grant` | `agent_authorization` | Delegation | `principal.TableGrants` put and revoke |
+| `tool_credential_binding` | `tool` | Tool credentials | Generic REST only |
+| `tool_egress_rule` | `tool` | Hosts a tool may reach | `toolgateway.TableEgressPolicy.Allow` |
+| `model_provider`, `model_route`, `model_price` | `model` | Endpoints, routing, and pricing | Generic REST only |
+| `tenant_model_access` | `model` | Models that receive tenant data | `controlplane.ModelAccess`, Studio publish, `AgentProvisioner` |
+| `tenant_quota` | `tenancy` | Budgets | Generic REST only |
+| `platform_current_restriction`, `tenant_current_restriction` | `configuration` | Restriction layer in force | `policy.TableRestrictionLayers` |
+
+Scout's roles hold only `TABLE SELECT` on Scout tables, so a generic REST write exists only where a product grants one; keel records it. Scout's own services write by named SQL and hand each changed row to the repository's `ChangeLog()` before the write commits: an insert, update, or delete keyed like keel's generic writes (the key columns joined by `/`), with the tenant, the caller session's user, and the request id. A failed record undoes the write, and a logged table in a repository that composes no change log refuses the write as `ErrNotReady`. The record precedes the commit and the logger is its own mechanism, so the log can hold the record of a write whose commit then failed.
+
+The other tables keep their history as rows: immutable versions (`agent_version`, `skill_version`, `knowledge_base_version`, `guardrail_config`, `tenant_runtime_policy`, restriction layers, releases, and the bindings keyed by agent version) and events (`audit_event`, `agent_studio_event`, rollout transitions, approval decisions). A product that grants generic writes on one of them sets its `log_changes` itself. Direct SQL bypasses both the change log and Scout's events; audit it at the database.
+
 ## Tenant and model governance
 
 ```mermaid

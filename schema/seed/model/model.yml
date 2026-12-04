@@ -20,6 +20,8 @@ seeds:
       - [model_capability, WS, Web Search]
       - [model_capability, EM, Embeddings]
       - [model_capability, PC, Prompt Cache]
+      - [model_capability, II, Image Input]
+      - [model_capability, VI, Video Input]
   - table: constant_lookup
     columns: [constant_id, table_name, column_name]
     rows:
@@ -53,3 +55,10 @@ seeds:
       - [model_price, image_minor_units, currency_code]
       - [model_price, video_minor_units_per_second, currency_code]
       - [model_price, search_minor_units, currency_code]
+  - table: table_setting
+    columns: [table_name, log_changes]
+    rows:
+      - [model_provider, true]
+      - [model_route, true]
+      - [model_price, true]
+      - [tenant_model_access, true]

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -311,6 +312,25 @@ func (compiler *RuleSetCompiler) compileParams(item *compiledRule) error {
 			return err
 		}
 		item.names = toSet(params.Tools, false)
+	case domain.GuardrailKindMediaAllowlist:
+		if len(params.ContentTypes) == 0 {
+			return fmt.Errorf("content_types must not be empty")
+		}
+		if err := bounded(params.ContentTypes, "content_types"); err != nil {
+			return err
+		}
+		for _, contentType := range params.ContentTypes {
+			if _, err := (domain.MediaReference{ContentType: strings.Replace(contentType, "/*", "/any", 1)}).InputCapability(); err != nil {
+				return fmt.Errorf("content_types entry %q must be an image or video type, or image/* or video/*", contentType)
+			}
+		}
+		for _, limit := range params.mediaLimits() {
+			if limit.value != nil && *limit.value <= 0 {
+				return fmt.Errorf("%s must be positive", limit.name)
+			}
+		}
+		item.names = toSet(params.ContentTypes, false)
+		item.mediaMaxBytes, item.mediaMaxSeconds, item.mediaMaxItems = params.MaxBytes, params.MaxSeconds, params.MaxItems
 	default:
 		threshold := 0.5
 		if params.Threshold != nil {
@@ -337,6 +357,20 @@ type ruleParams struct {
 	Open            string             `json:"open"`
 	Close           string             `json:"close"`
 	Threshold       *float64           `json:"threshold"`
+	ContentTypes    []string           `json:"content_types"`
+	MaxBytes        *int64             `json:"max_bytes"`
+	MaxSeconds      *int64             `json:"max_seconds"`
+	MaxItems        *int64             `json:"max_items"`
+}
+
+type mediaLimit struct {
+	name  string
+	value *int64
+}
+
+// mediaLimits lists a media_allowlist rule's optional ceilings in a fixed order.
+func (params ruleParams) mediaLimits() []mediaLimit {
+	return []mediaLimit{{"max_bytes", params.MaxBytes}, {"max_seconds", params.MaxSeconds}, {"max_items", params.MaxItems}}
 }
 
 func decodeRuleParams(raw json.RawMessage) (ruleParams, error) {
@@ -396,6 +430,13 @@ type CompiledRuleSet struct {
 	classifierKinds map[domain.GuardrailRuleKind]struct{}
 }
 
+// blocksMedia reports whether the set holds a blocking media_allowlist rule.
+func (set *CompiledRuleSet) blocksMedia() bool {
+	return slices.ContainsFunc(set.rules, func(rule *compiledRule) bool {
+		return rule.rule.Kind == domain.GuardrailKindMediaAllowlist && rule.rule.Action == domain.GuardrailActionBlock
+	})
+}
+
 type compiledRule struct {
 	rule      domain.GuardrailRule
 	layer     domain.GuardrailLayer
@@ -411,6 +452,27 @@ type compiledRule struct {
 	open      []byte
 	close     []byte
 	threshold float64
+	// Media limits of a media_allowlist rule; nil leaves that dimension unbounded.
+	mediaMaxBytes, mediaMaxSeconds, mediaMaxItems *int64
+}
+
+// refusesMedia reports whether the media breaks a media_allowlist rule: an unlisted content
+// type, an item over the byte or duration ceiling, or more items than allowed.
+func (rule *compiledRule) refusesMedia(media []domain.MediaReference) bool {
+	if rule.mediaMaxItems != nil && int64(len(media)) > *rule.mediaMaxItems {
+		return true
+	}
+	for _, item := range media {
+		kind, _, _ := strings.Cut(item.ContentType, "/")
+		_, listed := rule.names[item.ContentType]
+		_, wildcard := rule.names[kind+"/*"]
+		if !listed && !wildcard || item.SizeBytes <= 0 || item.DurationMillis < 0 ||
+			rule.mediaMaxBytes != nil && item.SizeBytes > *rule.mediaMaxBytes ||
+			rule.mediaMaxSeconds != nil && item.DurationSeconds() > *rule.mediaMaxSeconds {
+			return true
+		}
+	}
+	return false
 }
 
 type kindSpec struct {
@@ -437,6 +499,7 @@ var (
 		domain.GuardrailKindRegex:                    contentKindSpec,
 		domain.GuardrailKindUntrustedContentMarker:   {stages: stageSet(domain.GuardrailStageToolOutput, domain.GuardrailStageRetrieval), defaultStages: []domain.GuardrailStage{domain.GuardrailStageToolOutput, domain.GuardrailStageRetrieval}, actions: actionSet(domain.GuardrailActionRedact)},
 		domain.GuardrailKindIrreversibleToolApproval: {stages: stageSet(domain.GuardrailStageToolInput), defaultStages: []domain.GuardrailStage{domain.GuardrailStageToolInput}, actions: actionSet(domain.GuardrailActionBlock)},
+		domain.GuardrailKindMediaAllowlist:           {stages: stageSet(domain.GuardrailStageInput), defaultStages: []domain.GuardrailStage{domain.GuardrailStageInput}, actions: blockOrFlag},
 		domain.GuardrailKindPII:                      classifierSpec,
 		domain.GuardrailKindToxicity:                 classifierSpec,
 		domain.GuardrailKindMalware:                  classifierSpec,

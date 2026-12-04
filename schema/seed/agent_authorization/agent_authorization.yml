@@ -1,7 +1,12 @@
-comment: Money columns of agent authorization
+comment: Money columns and change logging of agent authorization
 order: 27
 seeds:
   - table: column_display_attribute
     columns: [table_name, column_name, currency_path]
     rows:
       - [delegation_grant, budget_minor_units, currency_code]
+  - table: table_setting
+    columns: [table_name, log_changes]
+    rows:
+      - [agent_permission, true]
+      - [delegation_grant, true]

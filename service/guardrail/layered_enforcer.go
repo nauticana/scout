@@ -124,12 +124,24 @@ func NewLayeredEnforcer(config EnforcerConfig) (*LayeredEnforcer, error) {
 	return enforcer, nil
 }
 
-// BeforeModel applies input-stage rules to the instructions and the prompt.
+// BeforeModel applies input-stage rules to the instructions, the prompt, and the input media,
+// which pass only when a blocking media_allowlist rule inspects them.
 func (enforcer *LayeredEnforcer) BeforeModel(ctx context.Context, config domain.GuardrailConfig, request domain.ModelRequest) (domain.ModelRequest, error) {
 	subject := domain.GuardrailSubject{TenantID: request.TenantContext.TenantID, Principal: request.Principal, RequestID: request.RequestID, ConversationID: request.ConversationID}
 	// The input size is the instructions and prompt together, checked once so a
 	// flagged size violation records one event.
 	promptBytes := len(request.Instructions) + len(request.Prompt)
+	media := request.InputMedia()
+	if len(media) > 0 {
+		layers, err := enforcer.layers(ctx, config, subject.TenantID)
+		if err != nil {
+			return domain.ModelRequest{}, err
+		}
+		if !slices.ContainsFunc(layers, (*CompiledRuleSet).blocksMedia) {
+			return domain.ModelRequest{}, &ViolationError{Stage: domain.GuardrailStageInput, Reasons: []string{"no media_allowlist rule admits input media"},
+				Severity: domain.GuardrailSeverityHard, PolicyVersion: config.Version, Err: domain.ErrForbidden}
+		}
+	}
 	if len(request.Instructions) > 0 {
 		instructions, _, err := enforcer.inspect(ctx, config, &inspection{stage: domain.GuardrailStageInput, subject: subject, content: request.Instructions, sizeBytes: promptBytes})
 		if err != nil {
@@ -138,7 +150,7 @@ func (enforcer *LayeredEnforcer) BeforeModel(ctx context.Context, config domain.
 		request.Instructions = instructions
 		promptBytes = 0
 	}
-	content, _, err := enforcer.inspect(ctx, config, &inspection{stage: domain.GuardrailStageInput, subject: subject, content: request.Prompt, sizeBytes: promptBytes})
+	content, _, err := enforcer.inspect(ctx, config, &inspection{stage: domain.GuardrailStageInput, subject: subject, content: request.Prompt, sizeBytes: promptBytes, media: media})
 	if err != nil {
 		return domain.ModelRequest{}, err
 	}
@@ -293,6 +305,8 @@ type inspection struct {
 	// from skips matches ending at or before this offset: they were reported by an earlier window.
 	from int
 	call *domain.ToolCall
+	// media is the request's input media, inspected with the prompt.
+	media []domain.MediaReference
 }
 
 type outcome struct {
@@ -427,6 +441,8 @@ func (enforcer *LayeredEnforcer) match(ctx context.Context, rule *compiledRule, 
 		return spans, len(spans) > 0, nil
 	case domain.GuardrailKindIrreversibleToolApproval:
 		return nil, false, enforcer.requireApproval(ctx, rule, in)
+	case domain.GuardrailKindMediaAllowlist:
+		return nil, len(in.media) > 0 && rule.refusesMedia(in.media), nil
 	default:
 		return enforcer.classify(ctx, rule, in)
 	}

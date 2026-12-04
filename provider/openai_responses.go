@@ -41,6 +41,9 @@ func (p *OpenAI) responseParams(selection domain.ModelSelection, request domain.
 			return responses.ResponseNewParams{}, err
 		}
 	}
+	if err := checkMedia(p.id(), request, domain.CapabilityImageInput); err != nil {
+		return responses.ResponseNewParams{}, err
+	}
 	params := responses.ResponseNewParams{
 		Model:           shared.ResponsesModel(selection.Model),
 		MaxOutputTokens: openai.Int(maxOutputTokens(request)),
@@ -95,7 +98,19 @@ func responseInputItems(message domain.ModelMessage) []responses.ResponseInputIt
 			items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(observation.CallID, string(observation.Output)))
 		}
 	default:
-		items = append(items, responses.ResponseInputItemParamOfMessage(string(message.Text), responses.EasyInputMessageRoleUser))
+		if len(message.Media) == 0 {
+			return append(items, responses.ResponseInputItemParamOfMessage(string(message.Text), responses.EasyInputMessageRoleUser))
+		}
+		content := make(responses.ResponseInputMessageContentListParam, 0, 1+len(message.Media))
+		if len(message.Text) > 0 {
+			content = append(content, responses.ResponseInputContentParamOfInputText(string(message.Text)))
+		}
+		for _, media := range message.Media {
+			image := responses.ResponseInputContentParamOfInputImage(responses.ResponseInputImageDetailAuto)
+			image.OfInputImage.ImageURL = openai.String(media.AccessURL)
+			content = append(content, image)
+		}
+		items = append(items, responses.ResponseInputItemParamOfMessage(content, responses.EasyInputMessageRoleUser))
 	}
 	return items
 }

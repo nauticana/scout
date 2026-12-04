@@ -97,6 +97,14 @@ func (function CapacitySchedulerFunc) Acquire(ctx context.Context, request domai
 	return function(ctx, request, selection)
 }
 
+// MediaResolverFunc adapts a function to contract.MediaResolver.
+type MediaResolverFunc func(context.Context, domain.TenantContext, domain.MediaReference) (string, error)
+
+// ResolveMedia invokes the configured function.
+func (function MediaResolverFunc) ResolveMedia(ctx context.Context, tenant domain.TenantContext, media domain.MediaReference) (string, error) {
+	return function(ctx, tenant, media)
+}
+
 // CapacityLease contains configurable capacity lease behavior.
 type CapacityLease struct {
 	PoolValue   string
@@ -117,6 +125,7 @@ var _ contract.TenantRateLimiter = (*TenantRateLimiter)(nil)
 var _ contract.ModelProvider = (*ModelProvider)(nil)
 var _ contract.ModelStream = (*ModelStream)(nil)
 var _ contract.CapacityScheduler = CapacitySchedulerFunc(nil)
+var _ contract.MediaResolver = MediaResolverFunc(nil)
 var _ contract.EmbeddingProvider = EmbeddingProviderFunc(nil)
 var _ contract.EmbeddingProviderRegistry = (*EmbeddingProviderRegistry)(nil)
 var _ contract.CapacityLease = (*CapacityLease)(nil)
