@@ -34,6 +34,8 @@ type SkillDefinition struct {
 	DerivedFrom *SkillReference
 	// Origin is the external source a catalog version was imported from.
 	Origin *SkillOrigin
+	// Files are the hashed package members of a tenant version: its procedure file and its artifacts.
+	Files []SkillFile
 }
 
 // SkillOriginKind is the kind of external source a catalog version was imported from.

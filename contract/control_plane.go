@@ -81,6 +81,27 @@ type SkillRegistry interface {
 	List(ctx context.Context, tenantID int64, agentID, agentVersion string) ([]domain.SkillDefinition, error)
 }
 
+// SkillSource lists the files of a skill source, such as a folder or an object storage prefix.
+type SkillSource interface {
+	Files(ctx context.Context) ([]domain.SkillSourceFile, error)
+}
+
+// SkillPackages imports skill packages into a tenant's registry, keeping every member's
+// hash, and serves their versions and artifacts. Calls taking an actor authorize AGENT_SKILL.
+type SkillPackages interface {
+	// Import registers the source's new versions and records it as the source's last import;
+	// a dry run reports the same without writing.
+	Import(ctx context.Context, actor domain.StudioActor, sourceID, locator string, source SkillSource, dryRun bool) (domain.SkillImport, error)
+	// Imported returns the versions the source's last import defined, ordered by skill id.
+	Imported(ctx context.Context, tenantID int64, sourceID string) ([]domain.SkillReference, error)
+	// Versions returns the skill's versions with their files, newest first.
+	Versions(ctx context.Context, actor domain.StudioActor, skillID string) ([]domain.SkillDefinition, error)
+	// Diff compares two versions of one skill.
+	Diff(ctx context.Context, actor domain.StudioActor, skillID, from, to string) (domain.SkillDiff, error)
+	// Artifacts links the artifacts of the skills the principal's pinned release binds.
+	Artifacts(ctx context.Context, principal domain.Principal) ([]domain.SkillArtifactLink, error)
+}
+
 // SkillCatalog holds immutable platform skill versions no tenant owns. A tenant
 // uses one by registering a copy whose DerivedFrom names it; releases bind tenant
 // versions only.

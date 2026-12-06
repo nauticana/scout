@@ -185,8 +185,11 @@ func (store *ObjectStorage) GetObjectAndAttributes(ctx context.Context, key stri
 	return storage.NewComponent(payload, attributes), nil
 }
 
-// GetSignedURL returns a stable pseudo-URL.
-func (store *ObjectStorage) GetSignedURL(_ context.Context, key string, _ int) (string, error) {
+// GetSignedURL returns a stable pseudo-URL, refusing an expiry the providers refuse.
+func (store *ObjectStorage) GetSignedURL(_ context.Context, key string, expirySeconds int) (string, error) {
+	if expirySeconds < 1 || expirySeconds > storage.MaxSignedURLSeconds {
+		return "", storage.ErrInvalidExpiry
+	}
 	return store.PublicURL(key), nil
 }
 

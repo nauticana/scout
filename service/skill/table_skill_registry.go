@@ -39,12 +39,17 @@ const (
 	qSkillBoundRequires  = "scout_skill_bound_requires"
 	qSkillBindingGet     = "scout_skill_binding_get"
 	qSkillBindingInsert  = "scout_skill_binding_insert"
+	qSkillFileList       = "scout_skill_file_list"
+	qSkillFileInsert     = "scout_skill_file_insert"
 
 	skillVersionColumns = `v.skill_id, v.skill_version, p.display_name, v.summary, v.instructions, v.input_schema, v.golden_set_id, v.golden_set_version, v.origin_skill_id, v.origin_skill_version`
 
 	maxSkillIdentifier  = 80
 	maxSkillDisplayName = 200
 	maxSkillSummary     = 400
+	maxSkillPathKeys    = 400
+	maxSkillMediaType   = 100
+	maxSkillSignature   = 200
 )
 
 var skillRegistryQueries = map[string]string{
@@ -145,6 +150,15 @@ SELECT r.skill_id, r.required_skill_id, r.required_skill_version
 SELECT skill_version
   FROM agent_skill_binding
  WHERE partner_id = ? AND agent_id = ? AND agent_version = ? AND skill_id = ?`,
+	qSkillFileList: `
+SELECT file_path, kind_code, sha256, size_bytes, media_type, signature, path_keys
+  FROM skill_file
+ WHERE partner_id = ? AND skill_id = ? AND skill_version = ?
+ ORDER BY file_path`,
+	qSkillFileInsert: `
+INSERT INTO skill_file (partner_id, skill_id, skill_version, file_path, kind_code, sha256, size_bytes, media_type, signature, path_keys)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (partner_id, skill_id, skill_version, file_path) DO NOTHING`,
 	qSkillBindingInsert: `
 INSERT INTO agent_skill_binding (partner_id, agent_id, agent_version, skill_id, skill_version)
 VALUES (?, ?, ?, ?, ?)
@@ -154,7 +168,7 @@ ON CONFLICT (partner_id, agent_id, agent_version, skill_id) DO NOTHING`,
 const skillRegistryCatalogID = "scout.skill.registry"
 
 // TableSkillRegistry is the SkillRegistry over skill_profile, skill_version, skill_tool,
-// skill_example, skill_requirement, and agent_skill_binding, and the release writer that
+// skill_example, skill_requirement, skill_file, and agent_skill_binding, and the release writer that
 // binds a published definition's skills. Versions and bindings are immutable: repeating identical content
 // is a no-op, different content under the same key is ErrConflict.
 type TableSkillRegistry struct {
@@ -294,6 +308,12 @@ func insertVersion(ctx context.Context, tx port.QueryService, tenantID int64, sk
 		}
 		if _, err = tx.Query(ctx, qSkillToolInsert, tenantID, skill.SkillID, skill.Version, toolID); err != nil {
 			return skill, fmt.Errorf("insert tool %q of skill %s@%s: %w", toolID, skill.SkillID, skill.Version, err)
+		}
+	}
+	for _, file := range skill.Files {
+		if _, err := tx.Query(ctx, qSkillFileInsert, tenantID, skill.SkillID, skill.Version, file.Path, string(file.Kind), file.SHA256,
+			file.SizeBytes, file.MediaType, nullIfBlank(file.Signature), nullIfBlank(strings.Join(file.PathKeys, ","))); err != nil {
+			return skill, fmt.Errorf("insert file %s of skill %s@%s: %w", file.Path, skill.SkillID, skill.Version, err)
 		}
 	}
 	for i, request := range skill.Examples {
@@ -510,7 +530,7 @@ func readVersion(ctx context.Context, qs port.QueryService, tenantID int64, skil
 	return skill, err == nil, err
 }
 
-// completeVersion adds the tool, example, and requirement rows to a scanned version row.
+// completeVersion adds the tool, example, requirement, and file rows to a scanned version row.
 func completeVersion(ctx context.Context, qs port.QueryService, tenantID int64, skill domain.SkillDefinition) (domain.SkillDefinition, error) {
 	tools, err := qs.Query(ctx, qSkillToolList, tenantID, skill.SkillID, skill.Version)
 	if err != nil {
@@ -533,7 +553,26 @@ func completeVersion(ctx context.Context, qs port.QueryService, tenantID int64, 
 	for _, row := range requires.Rows {
 		skill.Requires = append(skill.Requires, domain.SkillReference{SkillID: common.AsString(row[0]), Version: common.AsString(row[1])})
 	}
+	files, err := qs.Query(ctx, qSkillFileList, tenantID, skill.SkillID, skill.Version)
+	if err != nil {
+		return skill, fmt.Errorf("list files of skill %s@%s: %w", skill.SkillID, skill.Version, err)
+	}
+	for _, row := range files.Rows {
+		skill.Files = append(skill.Files, scanSkillFile(row))
+	}
 	return skill, nil
+}
+
+// scanSkillFile reads file_path, kind_code, sha256, size_bytes, media_type, signature, path_keys.
+func scanSkillFile(row []any) domain.SkillFile {
+	file := domain.SkillFile{
+		Path: common.AsString(row[0]), Kind: domain.SkillFileKind(strings.TrimSpace(common.AsString(row[1]))), SHA256: strings.TrimSpace(common.AsString(row[2])),
+		SizeBytes: common.AsInt64(row[3]), MediaType: common.AsString(row[4]), Signature: common.AsString(row[5]),
+	}
+	if keys := common.AsString(row[6]); keys != "" {
+		file.PathKeys = strings.Split(keys, ",")
+	}
+	return file
 }
 
 func scanSkillVersion(row []any) domain.SkillDefinition {
@@ -653,6 +692,9 @@ func normalize(skill domain.SkillDefinition) (domain.SkillDefinition, error) {
 		}
 		skill.Origin = &origin
 	}
+	if skill.Files, err = normalizeFiles(skill.SkillID, skill.Files); err != nil {
+		return skill, err
+	}
 	if len(skill.InputSchema) > 0 {
 		if _, err := jsonschema.Compile(skill.InputSchema); err != nil {
 			return skill, fmt.Errorf("%w: input schema of skill %s@%s: %w", domain.ErrValidation, skill.SkillID, skill.Version, err)
@@ -671,7 +713,46 @@ func sameSkill(stored, offered domain.SkillDefinition) bool {
 		bytes.Equal(stored.InputSchema, offered.InputSchema) && slices.Equal(stored.Tools, offered.Tools) &&
 		slices.Equal(stored.Examples, offered.Examples) && slices.Equal(stored.Requires, offered.Requires) &&
 		samePointer(stored.EvalSet, offered.EvalSet) && samePointer(stored.DerivedFrom, offered.DerivedFrom) &&
-		samePointer(stored.Origin, offered.Origin)
+		samePointer(stored.Origin, offered.Origin) && slices.EqualFunc(stored.Files, offered.Files, sameFile)
+}
+
+func sameFile(stored, offered domain.SkillFile) bool {
+	return stored.Path == offered.Path && stored.Kind == offered.Kind && stored.SHA256 == offered.SHA256 && stored.SizeBytes == offered.SizeBytes &&
+		stored.MediaType == offered.MediaType && stored.Signature == offered.Signature && slices.Equal(stored.PathKeys, offered.PathKeys)
+}
+
+// normalizeFiles orders the files by path and refuses a version without exactly one procedure
+// file, a malformed hash or path, and path keys on anything but an artifact.
+func normalizeFiles(skillID string, files []domain.SkillFile) ([]domain.SkillFile, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	files = slices.Clone(files)
+	slices.SortFunc(files, func(a, b domain.SkillFile) int { return strings.Compare(a.Path, b.Path) })
+	procedures := 0
+	for i, file := range files {
+		keys := strings.Join(file.PathKeys, ",")
+		switch {
+		case !validFilePath(file.Path) || i > 0 && files[i-1].Path == file.Path:
+			return nil, fmt.Errorf("%w: skill %s has a repeated or malformed file path %q", domain.ErrValidation, skillID, file.Path)
+		case !file.Kind.Valid():
+			return nil, fmt.Errorf("%w: skill %s file %s has kind %q", domain.ErrValidation, skillID, file.Path, file.Kind)
+		case len(file.SHA256) != 64 || strings.Trim(file.SHA256, "0123456789abcdef") != "" || file.SizeBytes < 0:
+			return nil, fmt.Errorf("%w: skill %s file %s needs a lowercase hex SHA-256 and a size", domain.ErrValidation, skillID, file.Path)
+		case file.MediaType == "" || len(file.MediaType) > maxSkillMediaType || len(file.Signature) > maxSkillSignature:
+			return nil, fmt.Errorf("%w: skill %s file %s needs a media type and a signature of at most %d characters", domain.ErrValidation, skillID, file.Path, maxSkillSignature)
+		case len(keys) > maxSkillPathKeys || len(file.PathKeys) > 0 && file.Kind != domain.SkillFileArtifact ||
+			slices.ContainsFunc(file.PathKeys, func(key string) bool { return strings.TrimSpace(key) != key || key == "" || strings.Contains(key, ",") }):
+			return nil, fmt.Errorf("%w: skill %s file %s has malformed path keys", domain.ErrValidation, skillID, file.Path)
+		}
+		if file.Kind == domain.SkillFileProcedure {
+			procedures++
+		}
+	}
+	if procedures != 1 {
+		return nil, fmt.Errorf("%w: skill %s needs exactly one procedure file, not %d", domain.ErrValidation, skillID, procedures)
+	}
+	return files, nil
 }
 
 func samePointer[T comparable](stored, offered *T) bool {

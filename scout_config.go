@@ -203,6 +203,10 @@ const (
 	agent_media_image_tokens              = "agent_media_image_tokens"
 	agent_media_video_tokens_per_second   = "agent_media_video_tokens_per_second"
 	agent_media_url_seconds               = "agent_media_url_seconds"
+	agent_skill_file_max_bytes            = "agent_skill_file_max_bytes"
+	agent_skill_source_max_files          = "agent_skill_source_max_files"
+	agent_skill_source_max_bytes          = "agent_skill_source_max_bytes"
+	agent_skill_url_seconds               = "agent_skill_url_seconds"
 )
 
 var _ keelconfig.ApplicationConfig = (*ScoutConfig)(nil)
@@ -416,15 +420,25 @@ type ScoutConfig struct {
 	AgentMediaImageTokens             int      // agent_media_image_tokens 1024 Estimated input tokens of one image (1..1048576); 0 takes 1024
 	AgentMediaVideoTokensPerSecond    int      // agent_media_video_tokens_per_second 300 Estimated input tokens of one second of video (1..65536); 0 takes 300
 	AgentMediaURLSeconds              int      // agent_media_url_seconds 900 Lifetime of a media access URL in seconds (1..604800); 0 takes 900
+	AgentSkillFileMaxBytes            int      // agent_skill_file_max_bytes 16777216 Bytes of one skill package file (1..1073741824); 0 takes 16777216
+	AgentSkillSourceMaxFiles          int      // agent_skill_source_max_files 256 Files one skill source may hold (1..65536); 0 takes 256
+	AgentSkillSourceMaxBytes          int      // agent_skill_source_max_bytes 67108864 Bytes of all files of one skill source (1..4294967296); 0 takes 67108864
+	AgentSkillURLSeconds              int      // agent_skill_url_seconds 900 Lifetime of a skill artifact download URL in seconds (1..604800); 0 takes 900
 }
 
-// maxModelEndpointBytes bounds agent_model_endpoint_max_bytes: 1 GiB.
+// maxModelEndpointBytes bounds agent_model_endpoint_max_bytes and agent_skill_file_max_bytes: 1 GiB.
 const maxModelEndpointBytes = 1 << 30
 
 // GuardrailClassifierModel is the model the agent_guardrail_classifier_* flags pin for
 // guardrail.ModelClassifier; a zero selection composes none.
 func (c *ScoutConfig) GuardrailClassifierModel() domain.ModelSelection {
 	return domain.ModelSelection{Provider: c.AgentGuardrailClassifierProvider, Model: c.AgentGuardrailClassifierModel}
+}
+
+// SkillSourceLimits is what the agent_skill_file_max_bytes and agent_skill_source_max_* flags
+// configure for the skill sources, skill.PackageReader, and handler.StudioSkillsHandler.
+func (c *ScoutConfig) SkillSourceLimits() domain.SkillSourceLimits {
+	return domain.SkillSourceLimits{MaxFileBytes: c.AgentSkillFileMaxBytes, MaxFiles: c.AgentSkillSourceMaxFiles, MaxBytes: c.AgentSkillSourceMaxBytes}
 }
 
 // modelFlagErrors refuses an endpoint response or classifier token bound outside its range and
@@ -437,7 +451,9 @@ func (c *ScoutConfig) modelFlagErrors() error {
 	for _, bound := range []struct {
 		flag       string
 		value, max int
-	}{{agent_media_image_tokens, c.AgentMediaImageTokens, 1 << 20}, {agent_media_video_tokens_per_second, c.AgentMediaVideoTokensPerSecond, 65536}, {agent_media_url_seconds, c.AgentMediaURLSeconds, 604800}} {
+	}{{agent_media_image_tokens, c.AgentMediaImageTokens, 1 << 20}, {agent_media_video_tokens_per_second, c.AgentMediaVideoTokensPerSecond, 65536}, {agent_media_url_seconds, c.AgentMediaURLSeconds, 604800},
+		{agent_skill_file_max_bytes, c.AgentSkillFileMaxBytes, maxModelEndpointBytes}, {agent_skill_source_max_files, c.AgentSkillSourceMaxFiles, 65536},
+		{agent_skill_source_max_bytes, c.AgentSkillSourceMaxBytes, 1 << 32}, {agent_skill_url_seconds, c.AgentSkillURLSeconds, 604800}} {
 		if bound.value < 0 || bound.value > bound.max {
 			errs = append(errs, fmt.Errorf("%s: %d is outside 0..%d; 0 takes the default", bound.flag, bound.value, bound.max))
 		}
@@ -721,6 +737,10 @@ func (c *ScoutConfig) Apply(rows keelconfig.ConfigRows) error {
 	c.AgentMediaImageTokens = c.Int(rows, agent_media_image_tokens)
 	c.AgentMediaVideoTokensPerSecond = c.Int(rows, agent_media_video_tokens_per_second)
 	c.AgentMediaURLSeconds = c.Int(rows, agent_media_url_seconds)
+	c.AgentSkillFileMaxBytes = c.Int(rows, agent_skill_file_max_bytes)
+	c.AgentSkillSourceMaxFiles = c.Int(rows, agent_skill_source_max_files)
+	c.AgentSkillSourceMaxBytes = c.Int(rows, agent_skill_source_max_bytes)
+	c.AgentSkillURLSeconds = c.Int(rows, agent_skill_url_seconds)
 	limitErr := c.limitFlagErrors()
 	required, err := governanceFields(c.String(rows, agent_governance_required_fields))
 	c.AgentGovernanceRequiredFields = required

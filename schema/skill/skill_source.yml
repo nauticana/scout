@@ -1,0 +1,23 @@
+table: skill_source
+comment: A source of skill packages a tenant imports, with the digest of its last import
+columns:
+  - name: partner_id
+    type: BIGINT
+  - name: source_id
+    type: VARCHAR(80)
+  - name: locator
+    type: TEXT
+    comment: Where the source was read, such as a bucket prefix or an upload name
+  - name: digest
+    type: CHAR(71)
+    comment: sha256 over the source's files at the last import
+  - name: imported_at
+    type: TIMESTAMP
+    default: CURRENT_TIMESTAMP
+primary_key: [partner_id, source_id]
+foreign_keys:
+  - name: skill_sources
+    columns: [partner_id]
+    references:
+      table: agent_tenant
+      columns: [partner_id]

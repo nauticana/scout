@@ -1,0 +1,23 @@
+table: skill_source_version
+comment: The skill versions a source's last import defined
+columns:
+  - name: partner_id
+    type: BIGINT
+  - name: source_id
+    type: VARCHAR(80)
+  - name: skill_id
+    type: VARCHAR(80)
+  - name: skill_version
+    type: VARCHAR(80)
+primary_key: [partner_id, source_id, skill_id]
+foreign_keys:
+  - name: skill_source_versions
+    columns: [partner_id, source_id]
+    references:
+      table: skill_source
+      columns: [partner_id, source_id]
+  - name: skill_version_sources
+    columns: [partner_id, skill_id, skill_version]
+    references:
+      table: skill_version
+      columns: [partner_id, skill_id, skill_version]

@@ -63,7 +63,9 @@ all four and `AGENT_OPER` `VIEW` and `OPERATE`. An attestation also passes `cont
 fails closed and requires a second person for a high-risk call. No authoring action implies them, which keeps operating a running agent apart from changing it (see
 [live turn operation](governance.md#live-turn-operation)). `AGENT_RESTRICTION` `VIEW` and `REPLACE_TENANT` govern the restriction
 layers and are checked at the tenant-wide value `tenant`, as is `AGENT_AUDIT` `VIEW`, reading the tenant's
-decision records. `AGENT_APPROVAL` `DECIDE` is checked at the
+decision records, and `AGENT_SKILL` `VIEW`, `IMPORT`, and `IMPORT_ARTIFACT`, reading and importing skill
+packages; `AGENT_ADMIN` holds `VIEW` and `IMPORT`, and only `SUPER` holds `IMPORT_ARTIFACT`, which registering a
+version whose artifacts a worker runs also needs. `AGENT_APPROVAL` `DECIDE` is checked at the
 request's scope.
 
 Agents are deliberately **not** rows in `user_account`. That table is a credential store —

@@ -1,0 +1,41 @@
+table: skill_file
+comment: A hashed member of a tenant skill version, its procedure file or an artifact a worker runs or reads
+columns:
+  - name: partner_id
+    type: BIGINT
+  - name: skill_id
+    type: VARCHAR(80)
+  - name: skill_version
+    type: VARCHAR(80)
+  - name: file_path
+    type: VARCHAR(400)
+    comment: Path relative to the package folder
+  - name: kind_code
+    type: CHAR(1)
+    comment: P procedure, A artifact
+  - name: sha256
+    type: CHAR(64)
+  - name: size_bytes
+    type: BIGINT
+  - name: media_type
+    type: VARCHAR(100)
+  - name: signature
+    type: VARCHAR(200)
+    nullable: true
+    comment: Base64 ed25519 signature over the path, hash, and path keys
+  - name: path_keys
+    type: VARCHAR(400)
+    nullable: true
+    comment: Comma-separated argument keys the artifact opens as paths
+primary_key: [partner_id, skill_id, skill_version, file_path]
+foreign_keys:
+  - name: skill_version_files
+    columns: [partner_id, skill_id, skill_version]
+    references:
+      table: skill_version
+      columns: [partner_id, skill_id, skill_version]
+checks:
+  - name: skill_file_kind_ck
+    expression: kind_code IN ('P', 'A')
+  - name: skill_file_size_ck
+    expression: size_bytes >= 0

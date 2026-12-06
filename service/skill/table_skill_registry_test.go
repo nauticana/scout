@@ -32,6 +32,10 @@ type skillTables struct {
 	// catalogRequires the catalog versions each requires.
 	catalog         map[string]bool
 	catalogRequires map[string][][2]string
+	// files are the skill_file rows of a version; sources the digest and versions of a skill source.
+	files          map[string][][]any
+	sources        map[string]string
+	sourceVersions map[string][][2]string
 }
 
 func (tables *skillTables) clone() *skillTables {
@@ -39,7 +43,11 @@ func (tables *skillTables) clone() *skillTables {
 		profiles: map[string]string{}, versions: map[string][]any{}, tools: map[string][]string{},
 		examples: map[string][]string{}, requires: map[string][][2]string{}, bindings: map[string]string{},
 		toolIDs: tables.toolIDs, useSkill: tables.useSkill, catalog: tables.catalog, catalogRequires: tables.catalogRequires,
+		files: map[string][][]any{}, sources: map[string]string{}, sourceVersions: map[string][][2]string{},
 	}
+	maps.Copy(copied.files, tables.files)
+	maps.Copy(copied.sources, tables.sources)
+	maps.Copy(copied.sourceVersions, tables.sourceVersions)
 	maps.Copy(copied.profiles, tables.profiles)
 	maps.Copy(copied.versions, tables.versions)
 	for k, v := range tables.tools {
@@ -88,7 +96,7 @@ func (fake *skillTableFake) Query(_ context.Context, name string, args ...any) (
 		if _, ok := tables.profiles[key(2)]; !ok {
 			tables.profiles[key(2)] = args[2].(string)
 		}
-	case qSkillProfileLock:
+	case qSkillProfileLock, qSkillProfileName:
 		if displayName, ok := tables.profiles[key(2)]; ok {
 			return rows([]string{displayName}), nil
 		}
@@ -177,6 +185,46 @@ func (fake *skillTableFake) Query(_ context.Context, name string, args ...any) (
 			}
 			for _, value := range values[fmt.Sprint(args[0], skillID, version)] {
 				result.Rows = append(result.Rows, []any{skillID, value})
+			}
+		}
+		return result, nil
+	case qSkillFileInsert:
+		tables.files[key(3)] = append(tables.files[key(3)], args[3:])
+	case qSkillFileList:
+		return &keelmodel.QueryResult{Rows: tables.files[key(3)]}, nil
+	case qSkillSourceGet:
+		if digest, ok := tables.sources[key(2)]; ok {
+			return rows([]string{digest}), nil
+		}
+	case qSkillSourceVersions:
+		result := &keelmodel.QueryResult{}
+		for _, reference := range tables.sourceVersions[key(2)] {
+			result.Rows = append(result.Rows, []any{reference[0], reference[1]})
+		}
+		return result, nil
+	case qSkillSourceUpsert:
+		tables.sources[key(2)] = args[3].(string)
+	case qSkillSourceVersionClear:
+		delete(tables.sourceVersions, key(2))
+	case qSkillSourceVersionInsert:
+		tables.sourceVersions[key(2)] = append(tables.sourceVersions[key(2)], [2]string{args[2].(string), args[3].(string)})
+	case qSkillVersionIDs:
+		var versions []string
+		for versionKey, row := range tables.versions {
+			if strings.HasPrefix(versionKey, key(2)) {
+				versions = append(versions, row[2].(string))
+			}
+		}
+		slices.Sort(versions)
+		return rows(versions), nil
+	case qSkillBoundArtifacts:
+		result := &keelmodel.QueryResult{}
+		for _, skillID := range []string{"audit", "render"} {
+			version, ok := tables.bindings[fmt.Sprint(args[0], args[1], args[2], skillID)]
+			for _, file := range tables.files[fmt.Sprint(args[0], skillID, version)] {
+				if ok && file[1] == args[3] {
+					result.Rows = append(result.Rows, append([]any{skillID, version}, file...))
+				}
 			}
 		}
 		return result, nil
@@ -352,7 +400,7 @@ func (beginFailsDB) BeginTx(context.Context, map[string]string) (keelport.TxQuer
 
 func TestUseSkillToolCarriesRegistryLimits(t *testing.T) {
 	base := UseSkillTool("audit")
-	if !strings.HasPrefix(base.Version, UseSkillToolVersion+"-") || base.Timeout != 10*time.Second || base.MaxAttempts != 2 {
+	if !strings.HasPrefix(base.Version, UseSkillToolVersion+"-") || base.Timeout != 10*time.Second || base.MaxAttempts != 2 || !base.ReadOnly {
 		t.Fatalf("contract = %+v", base)
 	}
 	if open := UseSkillTool(); open.Version != UseSkillToolVersion {
@@ -591,5 +639,44 @@ func TestEnsureProfileReservesTheSkillBeforeItsFirstVersion(t *testing.T) {
 	}
 	if len(fake.committed.profiles) != 1 || len(fake.committed.versions) != 1 {
 		t.Fatalf("tables = %+v", fake.committed)
+	}
+}
+
+func TestRegisterKeepsFileHashesImmutable(t *testing.T) {
+	_, registry := newRegistry()
+	ctx := context.Background()
+	hash := strings.Repeat("a", 64)
+	skill := auditSkill("files")
+	skill.Files = []domain.SkillFile{
+		{Path: "scripts/run.py", Kind: domain.SkillFileArtifact, SHA256: hash, SizeBytes: 4, MediaType: "text/x-python", PathKeys: []string{"asset"}},
+		{Path: "SKILL.md", Kind: domain.SkillFileProcedure, SHA256: hash, SizeBytes: 9, MediaType: "text/markdown"},
+	}
+	if err := registry.Register(ctx, 1, skill); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := registry.Get(ctx, 1, "audit", "files")
+	if err != nil || len(stored.Files) != 2 || stored.Files[0].Path != "SKILL.md" || stored.Files[1].PathKeys[0] != "asset" {
+		t.Fatalf("stored files = %+v, %v", stored.Files, err)
+	}
+	changed := skill
+	changed.Files = slices.Clone(skill.Files)
+	changed.Files[0].SHA256 = strings.Repeat("b", 64)
+	if err = registry.Register(ctx, 1, changed); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("another hash under the same version is ErrConflict, got %v", err)
+	}
+	for name, mutate := range map[string]func([]domain.SkillFile){
+		"two procedures":      func(files []domain.SkillFile) { files[0].Kind = domain.SkillFileProcedure; files[0].PathKeys = nil },
+		"upper-case hash":     func(files []domain.SkillFile) { files[0].SHA256 = strings.Repeat("A", 64) },
+		"escaping path":       func(files []domain.SkillFile) { files[0].Path = "../run.py" },
+		"inner dot-dot":       func(files []domain.SkillFile) { files[0].Path = "scripts/../run.py" },
+		"keys on a procedure": func(files []domain.SkillFile) { files[1].PathKeys = []string{"x"} },
+		"comma in a path key": func(files []domain.SkillFile) { files[0].PathKeys = []string{"a,b"} },
+	} {
+		bad := auditSkill("bad")
+		bad.Files = slices.Clone(skill.Files)
+		mutate(bad.Files)
+		if err = registry.Register(ctx, 1, bad); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("%s: want ErrValidation, got %v", name, err)
+		}
 	}
 }

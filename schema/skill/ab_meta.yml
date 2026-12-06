@@ -10,5 +10,8 @@ tables:
   - skill_tool
   - skill_example
   - skill_requirement
+  - skill_file
+  - skill_source
+  - skill_source_version
   - agent_skill_binding
   - skill_load

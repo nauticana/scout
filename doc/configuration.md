@@ -42,6 +42,10 @@ from these flags; a rate and its burst must be both zero (that lane off) or both
 | `agent_media_image_tokens` | int | 1024 | 0 | 1048576 | Estimated input tokens of one input image (`modelgateway.MediaTokens.Image`); 0 takes the default. |
 | `agent_media_video_tokens_per_second` | int | 300 | 0 | 65536 | Estimated input tokens of one second of input video (`modelgateway.MediaTokens.VideoPerSecond`); 0 takes the default. |
 | `agent_media_url_seconds` | int | 900 | 0 | 604800 | Seconds a media access URL lives (`modelgateway.ObjectMediaResolver.URLSeconds`); 0 takes the default. |
+| `agent_skill_file_max_bytes` | int | 16777216 | 0 | 1073741824 | Bytes of one skill package file, and of a Studio upload (`ScoutConfig.SkillSourceLimits().MaxFileBytes`); 0 takes the default. |
+| `agent_skill_source_max_files` | int | 256 | 0 | 65536 | Files one skill source or uploaded archive may hold (`SkillSourceLimits().MaxFiles`); 0 takes the default. |
+| `agent_skill_source_max_bytes` | int | 67108864 | 0 | 4294967296 | Bytes of all files of one skill source together, unpacked (`SkillSourceLimits().MaxBytes`); 0 takes the default. |
+| `agent_skill_url_seconds` | int | 900 | 0 | 604800 | Seconds a skill artifact download URL lives (`skill.TableSkillPackages.URLSeconds`); 0 takes the default. |
 | `agent_model_region` | string | `""` | — | — | Residency region `TableCandidateCatalog` stamps on a candidate model that has no `model_route` row of its own; empty leaves that model's region unknown. |
 | `agent_turn_rate` | float | 2 | 0 | — | Turns per second one tenant may start (token-bucket refill); 0 turns the per-tenant turn lane off and needs `agent_turn_burst` 0. |
 | `agent_turn_burst` | int | 10 | 0 | — | Turns one tenant may start at once above `agent_turn_rate`; 0 only together with a 0 rate. |

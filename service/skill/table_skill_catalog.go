@@ -130,8 +130,8 @@ func (catalog *TableSkillCatalog) Register(ctx context.Context, skill domain.Ski
 	if err := catalog.init(ctx); err != nil {
 		return err
 	}
-	if skill.EvalSet != nil || skill.DerivedFrom != nil {
-		return fmt.Errorf("%w: a catalog skill names no eval set or origin; its tenant copies do", domain.ErrValidation)
+	if skill.EvalSet != nil || skill.DerivedFrom != nil || len(skill.Files) > 0 {
+		return fmt.Errorf("%w: a catalog skill names no eval set, origin, or files; its tenant copies do", domain.ErrValidation)
 	}
 	skill, err := normalize(skill)
 	if err != nil {

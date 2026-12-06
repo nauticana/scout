@@ -16,19 +16,20 @@ import (
 )
 
 // UseSkillToolVersion is the current use_skill contract generation.
-const UseSkillToolVersion = "2"
+const UseSkillToolVersion = "3"
 
 // UseSkillTool is the in-process tool contract a tenant registers and a release binds
 // alongside its skills. With skill ids the input schema enumerates them and the version
 // is derived from the set, so an agent type with a fixed skill set binds a contract the
 // model cannot call with an unknown skill; publication then refuses a release that binds
-// a skill the contract does not list.
+// a skill the contract does not list. Loading a procedure changes nothing, so the tool is read-only.
 func UseSkillTool(skillIDs ...string) domain.ToolDefinition {
 	tool := domain.ToolDefinition{
 		ToolID: domain.UseSkillToolID, Version: UseSkillToolVersion, DisplayName: "Use skill",
 		Endpoint:    toolgateway.InProcessEndpoint(domain.UseSkillToolID),
 		Timeout:     10 * time.Second,
 		MaxAttempts: 2,
+		ReadOnly:    true,
 		InputSchema: []byte(`{"type":"object","required":["skill"],"additionalProperties":false,"properties":{"skill":{"type":"string"}}}`),
 		OutputSchema: []byte(`{"type":"object","required":["skill","procedure","tools"],"properties":{` +
 			`"skill":{"type":"string"},"procedure":{"type":"string"},"tools":{"type":"array","items":{"type":"string"}},"input_schema":{"type":"object"}}}`),

@@ -11,6 +11,7 @@ require (
 	github.com/nauticana/keel v1.3.21
 	github.com/openai/openai-go v1.12.0
 	google.golang.org/genai v1.79.1
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -151,5 +152,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

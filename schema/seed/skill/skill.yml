@@ -1,10 +1,11 @@
-comment: Skill code lists
+comment: Skill code lists and authorization
 order: 33
 seeds:
   - table: constant_header
     columns: [id, caption]
     rows:
       - [skill_origin_kind, Skill Origin Kind]
+      - [skill_file_kind, Skill File Kind]
   - table: constant_value
     columns: [constant_id, value, caption]
     rows:
@@ -12,7 +13,28 @@ seeds:
       - [skill_origin_kind, D, Directory]
       - [skill_origin_kind, G, Registry]
       - [skill_origin_kind, F, File]
+      - [skill_file_kind, P, Procedure]
+      - [skill_file_kind, A, Artifact]
   - table: constant_lookup
     columns: [constant_id, table_name, column_name]
     rows:
       - [skill_origin_kind, skill_catalog_origin, kind_code]
+      - [skill_file_kind, skill_file, kind_code]
+  - table: authorization_object
+    columns: [id, caption]
+    rows:
+      - [AGENT_SKILL, Agent skill packages]
+  - table: authorization_object_action
+    columns: [authorization_object_id, action, caption]
+    rows:
+      - [AGENT_SKILL, VIEW, View skill versions and their files]
+      - [AGENT_SKILL, IMPORT, Import skill procedures]
+      - [AGENT_SKILL, IMPORT_ARTIFACT, Import skill versions that carry artifacts a worker runs]
+  - table: authorization_role_permission
+    columns: [role_id, authorization_object_id, action, low_limit]
+    rows:
+      - [AGENT_ADMIN, AGENT_SKILL, VIEW, "*"]
+      - [AGENT_ADMIN, AGENT_SKILL, IMPORT, "*"]
+      - [SUPER, AGENT_SKILL, VIEW, "*"]
+      - [SUPER, AGENT_SKILL, IMPORT, "*"]
+      - [SUPER, AGENT_SKILL, IMPORT_ARTIFACT, "*"]

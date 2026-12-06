@@ -366,6 +366,10 @@ func scoutConfigRows() keelconfig.ConfigRows {
 		agent_media_image_tokens:              "1024",
 		agent_media_video_tokens_per_second:   "300",
 		agent_media_url_seconds:               "900",
+		agent_skill_file_max_bytes:            "16777216",
+		agent_skill_source_max_files:          "256",
+		agent_skill_source_max_bytes:          "67108864",
+		agent_skill_url_seconds:               "900",
 	}
 	rows := make(keelconfig.ConfigRows, len(defaults))
 	for id, value := range defaults {
@@ -1293,7 +1297,8 @@ func TestModelFlagsParseAndRefuseInvalid(t *testing.T) {
 		t.Fatalf("classifier model = %+v", got)
 	}
 	for flag, value := range map[string]string{agent_model_endpoint_max_bytes: "1073741825", agent_guardrail_classifier_model: "only", agent_guardrail_classifier_max_tokens: "65537",
-		agent_media_image_tokens: "1048577", agent_media_video_tokens_per_second: "-1", agent_media_url_seconds: "604801"} {
+		agent_media_image_tokens: "1048577", agent_media_video_tokens_per_second: "-1", agent_media_url_seconds: "604801",
+		agent_skill_file_max_bytes: "1073741825", agent_skill_source_max_files: "65537", agent_skill_source_max_bytes: "4294967297", agent_skill_url_seconds: "-1"} {
 		rows := scoutConfigRows()
 		rows[flag] = keelconfig.ConfigRow{Value: value}
 		if err := (&ScoutConfig{}).Apply(rows); err == nil || !strings.Contains(err.Error(), flag) {
