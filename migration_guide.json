@@ -9,6 +9,15 @@
   },
   "migrations": [
     {
+      "version": "v1.3.19",
+      "title": "Skill members read back in byte order",
+      "tags": [
+        "additive"
+      ],
+      "summary": "A skill version's tool ids, required skills, and file paths are read back in byte order, so registering the same version again matches on a database with a linguistic collation.",
+      "body_markdown": "`TableSkillRegistry` and `TableSkillPackages` order tool ids, required skill ids, and file paths with `COLLATE \"C\"`, the order `Register` sorts them in. Before, on a collation such as `en_US.UTF8` a mixed-case package (`SKILL.md` beside lowercase paths) read back in another order and every re-import failed with `ErrConflict`. No API or schema change."
+    },
+    {
       "version": "v1.3.18",
       "title": "Studio skill routes for type skills, loads, sources, and origins; optional two-person import",
       "tags": [

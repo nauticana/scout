@@ -77,7 +77,7 @@ SELECT f.skill_id, f.skill_version, f.file_path, f.kind_code, f.sha256, f.size_b
   FROM agent_skill_binding b
   JOIN skill_file f ON f.partner_id = b.partner_id AND f.skill_id = b.skill_id AND f.skill_version = b.skill_version
  WHERE b.partner_id = ? AND b.agent_id = ? AND b.agent_version = ? AND f.kind_code = ?
- ORDER BY f.skill_id, f.file_path`,
+ ORDER BY f.skill_id, f.file_path COLLATE "C"`,
 }
 
 // SourceBinding is a skill source the server reads itself, with the locator its imports record.

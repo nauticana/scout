@@ -199,7 +199,14 @@ func (fake *skillTableFake) Query(_ context.Context, name string, args ...any) (
 	case qSkillFileInsert:
 		tables.files[key(3)] = append(tables.files[key(3)], args[3:])
 	case qSkillFileList:
-		return &keelmodel.QueryResult{Rows: tables.files[key(3)]}, nil
+		files := slices.Clone(tables.files[key(3)])
+		if !strings.Contains(skillRegistryQueries[name], `file_path COLLATE "C"`) {
+			// A linguistic collation such as en_US.UTF8 ignores case.
+			slices.SortFunc(files, func(a, b []any) int {
+				return strings.Compare(strings.ToLower(a[0].(string)), strings.ToLower(b[0].(string)))
+			})
+		}
+		return &keelmodel.QueryResult{Rows: files}, nil
 	case qSkillSourceGet:
 		if digest, ok := tables.sources[key(2)]; ok {
 			return rows([]string{digest}), nil
@@ -691,6 +698,9 @@ func TestRegisterKeepsFileHashesImmutable(t *testing.T) {
 	stored, err := registry.Get(ctx, 1, "audit", "files")
 	if err != nil || len(stored.Files) != 2 || stored.Files[0].Path != "SKILL.md" || stored.Files[1].PathKeys[0] != "asset" {
 		t.Fatalf("stored files = %+v, %v", stored.Files, err)
+	}
+	if err = registry.Register(ctx, 1, skill); err != nil {
+		t.Fatalf("registering the same files again is idempotent, got %v", err)
 	}
 	changed := skill
 	changed.Files = slices.Clone(skill.Files)

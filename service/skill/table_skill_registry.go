@@ -84,7 +84,7 @@ ON CONFLICT (partner_id, skill_id, skill_version) DO NOTHING`,
 SELECT tool_id
   FROM skill_tool
  WHERE partner_id = ? AND skill_id = ? AND skill_version = ?
- ORDER BY tool_id`,
+ ORDER BY tool_id COLLATE "C"`,
 	qSkillToolInsert: `
 INSERT INTO skill_tool (partner_id, skill_id, skill_version, tool_id)
 VALUES (?, ?, ?, ?)
@@ -102,7 +102,7 @@ ON CONFLICT (partner_id, skill_id, skill_version, example_no) DO NOTHING`,
 SELECT required_skill_id, required_skill_version
   FROM skill_requirement
  WHERE partner_id = ? AND skill_id = ? AND skill_version = ?
- ORDER BY required_skill_id`,
+ ORDER BY required_skill_id COLLATE "C"`,
 	qSkillRequireInsert: `
 INSERT INTO skill_requirement (partner_id, skill_id, skill_version, required_skill_id, required_skill_version)
 VALUES (?, ?, ?, ?, ?)
@@ -115,7 +115,7 @@ SELECT skill_version
 SELECT required_skill_id, required_skill_version
   FROM skill_catalog_requirement
  WHERE skill_id = ? AND skill_version = ?
- ORDER BY required_skill_id`,
+ ORDER BY required_skill_id COLLATE "C"`,
 	qSkillCopiesOf: `
 SELECT skill_id, skill_version
   FROM skill_version
@@ -133,7 +133,7 @@ SELECT t.skill_id, t.tool_id
   FROM agent_skill_binding b
   JOIN skill_tool t ON t.partner_id = b.partner_id AND t.skill_id = b.skill_id AND t.skill_version = b.skill_version
  WHERE b.partner_id = ? AND b.agent_id = ? AND b.agent_version = ?
- ORDER BY t.skill_id, t.tool_id`,
+ ORDER BY t.skill_id, t.tool_id COLLATE "C"`,
 	qSkillBoundExamples: `
 SELECT e.skill_id, e.request
   FROM agent_skill_binding b
@@ -145,7 +145,7 @@ SELECT r.skill_id, r.required_skill_id, r.required_skill_version
   FROM agent_skill_binding b
   JOIN skill_requirement r ON r.partner_id = b.partner_id AND r.skill_id = b.skill_id AND r.skill_version = b.skill_version
  WHERE b.partner_id = ? AND b.agent_id = ? AND b.agent_version = ?
- ORDER BY r.skill_id, r.required_skill_id`,
+ ORDER BY r.skill_id, r.required_skill_id COLLATE "C"`,
 	qSkillBindingGet: `
 SELECT skill_version
   FROM agent_skill_binding
@@ -154,7 +154,7 @@ SELECT skill_version
 SELECT file_path, kind_code, sha256, size_bytes, media_type, signature, path_keys
   FROM skill_file
  WHERE partner_id = ? AND skill_id = ? AND skill_version = ?
- ORDER BY file_path`,
+ ORDER BY file_path COLLATE "C"`,
 	qSkillFileInsert: `
 INSERT INTO skill_file (partner_id, skill_id, skill_version, file_path, kind_code, sha256, size_bytes, media_type, signature, path_keys)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
