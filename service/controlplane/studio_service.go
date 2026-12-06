@@ -1255,6 +1255,7 @@ func releaseFromDefinition(definition domain.AgentDefinition, active bool) domai
 		PromptProfileRevision: definition.PromptProfileRevision, ChangeSummary: definition.ChangeSummary,
 		PublishedBy: definition.PublishedBy, PublishedAt: definition.PublishedAt,
 		RestoredFromVersion: definition.RestoredFromVersion, Active: active, Languages: languages,
+		Tools: definition.Tools, Skills: definition.Skills,
 	}
 }
 

@@ -68,3 +68,66 @@ func TestStudioSkillsReadsVersionsAndDiffs(t *testing.T) {
 		}
 	}
 }
+
+func TestStudioSkillsServesTypeSkillsLoadsAndSources(t *testing.T) {
+	handler := &StudioSkillsHandler{UserService: conversationUsers{}, Backend: &fakeSkillPackages{}}
+	routes := handler.Routes()
+	if _, mounted := routes[api.StudioSkillReviewsPath]; mounted {
+		t.Fatal("review routes are mounted only with Reviews")
+	}
+	for target, want := range map[string]string{
+		api.StudioSkillsPath + "?agent_type=editor": `"registered_at":"2026-12-01T00:00:00Z","derived_from":{"skill_id":"render","version":"1"},"origin":{"kind":"R","locator":"https://example.test/skills","revision":"r1"}`,
+		api.StudioSkillLoadsPath + "?agent_name=a&version=1&skill_id=render&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z": `{"settled":"24","loaded":"3"}`,
+		api.StudioSkillSourcesPath: `{"source_id":"bundled","locator":"embedded:skills","digest":"","readable":true,"skills":[]}`,
+	} {
+		recorder := httptest.NewRecorder()
+		routes[strings.Split(target, "?")[0]](recorder, authenticatedRequest(http.MethodGet, target, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), want) {
+			t.Fatalf("%s = %d %s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+	for target, status := range map[string]int{
+		api.StudioSkillsPath + "?agent_type=unknown":                     http.StatusNotFound,
+		api.StudioSkillLoadsPath + "?agent_name=a&from=yesterday&to=now": http.StatusBadRequest,
+	} {
+		recorder := httptest.NewRecorder()
+		routes[strings.Split(target, "?")[0]](recorder, authenticatedRequest(http.MethodGet, target, nil))
+		if recorder.Code != status {
+			t.Fatalf("%s = %d, want %d", target, recorder.Code, status)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	routes[api.StudioSkillSourceImportPath](recorder, authenticatedRequest(http.MethodPost, api.StudioSkillSourceImportPath, []byte(`{"source_id":"bundled","dry_run":true}`)))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"dry_run":true,"pending":false`) || !strings.Contains(recorder.Body.String(), `"changed":["render/SKILL.md"]`) {
+		t.Fatalf("drift = %d %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = httptest.NewRecorder()
+	routes[api.StudioSkillSourceImportPath](recorder, authenticatedRequest(http.MethodPost, api.StudioSkillSourceImportPath, []byte(`{"source_id":"bundled","extra":1}`)))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("an unknown field = %d", recorder.Code)
+	}
+}
+
+func TestStudioSkillsServesImportReviews(t *testing.T) {
+	backend := &fakeSkillPackages{}
+	handler := &StudioSkillsHandler{UserService: conversationUsers{}, Backend: backend, Reviews: backend}
+	routes := handler.Routes()
+	for target, want := range map[string]string{
+		api.StudioSkillReviewsPath:                                       `"status":"P","requested_by":{"kind":"human","id":"41"},"requested_at":"0001-01-01T00:00:00Z"}`,
+		api.StudioSkillReviewPath + "?source_id=bundled&digest=sha256:d": `"report":{"source_id":"bundled","digest":"sha256:d"`,
+	} {
+		recorder := httptest.NewRecorder()
+		routes[strings.Split(target, "?")[0]](recorder, authenticatedRequest(http.MethodGet, target, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), want) {
+			t.Fatalf("%s = %d %s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+	recorder := httptest.NewRecorder()
+	routes[api.StudioSkillReviewDecidePath](recorder, authenticatedRequest(http.MethodPost, api.StudioSkillReviewDecidePath, []byte(`{"source_id":"bundled","digest":"sha256:d","approve":true}`)))
+	if recorder.Code != http.StatusOK || backend.decided == nil || !*backend.decided || !strings.Contains(recorder.Body.String(), `"status":"A"`) || !strings.Contains(recorder.Body.String(), `"decided_by":{"kind":"human"`) {
+		t.Fatalf("decide = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if feature := handler.Feature(); feature.Version != 2 || feature.Actions[len(feature.Actions)-1] != string(domain.SkillActionApproveImport) {
+		t.Fatalf("feature = %+v", feature)
+	}
+}

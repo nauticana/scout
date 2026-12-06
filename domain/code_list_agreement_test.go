@@ -124,6 +124,13 @@ func TestCodeListsAgreeWithSeedAndSchema(t *testing.T) {
 			column: "kind_code", columnType: "CHAR(1)", check: "skill_file_kind_ck",
 		},
 		{
+			constantID: "skill_import_review_status",
+			codes:      codes(SkillImportPending, SkillImportApproved, SkillImportRejected),
+			valid:      func(code string) bool { return SkillImportReviewStatus(code).Valid() },
+			seed:       "skill/skill.yml", schema: "skill/skill_import_review.yml",
+			column: "status_code", columnType: "CHAR(1)", check: "skill_import_review_status_ck",
+		},
+		{
 			constantID: "capacity_class",
 			codes:      codes(CapacityShared, CapacityDedicated),
 			valid:      func(code string) bool { return CapacityClass(code).Valid() },

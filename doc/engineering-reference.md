@@ -640,7 +640,7 @@ Scout's schema is twenty-one modules so a downstream installs only what its prod
 | `knowledge_vector` | 1 | PostgreSQL-resident chunk embeddings and full-text vectors | `knowledge` |
 | `runtime` | 19 | Conversations, turns, checkpoints, replay, tool-loop journal, tool call outcomes and their attestations, working set candidates, durable turn queue and dead letters, budgets, usage per model, turn feedback, activity, principal-addressed work items | `catalog`, `tenancy`, `model`, `agent`, `execution_graph`, `agent_authorization`, `configuration`, `tool` |
 | `release` | 16 | Platform artifacts, bundles, rings, rollout state and transitions, version pins, pilots, cohorts, conversation release identity, compatibility results | `catalog`, `tenancy`, `agent`, `runtime` |
-| `skill` | 16 | Platform skill catalog with its requirements and import origins, tenant skill profiles, immutable procedure versions, the tools and skills each uses, selection examples, the hashed files of each version, imported skill sources, agent bindings, the skills each turn loaded | `tenancy`, `agent`, `tool` |
+| `skill` | 17 | Platform skill catalog with its requirements and import origins, tenant skill profiles, immutable procedure versions, the tools and skills each uses, selection examples, the hashed files of each version, imported skill sources, held import reviews, agent bindings, the skills each turn loaded | `tenancy`, `agent`, `tool` |
 | `evaluation` | 21 | Manifests, agent golden sets and cases with their scripted turns and tool responses, immutable set versions, run subjects and results, human baselines, pairwise comparisons, platform and agent gate decisions, the production review queue, production samples | `catalog`, `tenancy`, `model`, `agent`, `knowledge`, `release`, `runtime`, `skill` |
 | `agent_authorization` | 2 | Agent-to-role assignments and typed delegation grants | `catalog`, `agent` |
 | `configuration` | 8 | Configuration hierarchy, scoped bindings, compiled effective releases, governed decision records, platform and tenant restriction layers | `catalog`, `tenancy`, `agent` |
@@ -674,7 +674,7 @@ go tool schemagen -dialect pgsql -input "${keel_in},${scout_in}" -seed "${keel_s
 go tool schemagen -dialect mysql -input "${keel_in},${scout_in}" -out build/scout_mysql.sql
 ```
 
-That full set is 52 selected keel tables and 160 Scout tables; keel's `tenant_management` needs the PostgreSQL `btree_gist` extension, which the generated DDL creates. Drop the modules the product does not use:
+That full set is 52 selected keel tables and 161 Scout tables; keel's `tenant_management` needs the PostgreSQL `btree_gist` extension, which the generated DDL creates. Drop the modules the product does not use:
 
 | Downstream profile | Scout modules | Scout tables |
 |---|---|---:|
@@ -685,11 +685,11 @@ That full set is 52 selected keel tables and 160 Scout tables; keel's `tenant_ma
 | … plus durable human approvals | `+ approval` (and keel `outbox`; keel `action_token` for decision links) | 74 |
 | … plus knowledge and retrieval | `+ knowledge`, `knowledge_vector` | 84 |
 | … plus the durable turn runtime | `+ runtime` | 103 |
-| … plus versioned skills | `+ skill` | 119 |
-| Everything, including rollout and evaluation | `+ release`, `evaluation` | 156 |
-| … plus confirmed MCP tool calls | `+ mcp_confirmation` (and keel `approval`, `outbox`) | 158 |
-| … plus tenant memory | `+ memory` | 160 |
-| … plus references into stored Charter documents | `+ enterprise_configuration`, `enterprise_agent`, `enterprise_release` (and Charter's schema modules) | 163 |
+| … plus versioned skills | `+ skill` | 120 |
+| Everything, including rollout and evaluation | `+ release`, `evaluation` | 157 |
+| … plus confirmed MCP tool calls | `+ mcp_confirmation` (and keel `approval`, `outbox`) | 159 |
+| … plus tenant memory | `+ memory` | 161 |
+| … plus references into stored Charter documents | `+ enterprise_configuration`, `enterprise_agent`, `enterprise_release` (and Charter's schema modules) | 164 |
 
 The `enterprise_*` modules hold foreign keys into Charter's relational document store, so the Charter modules they reference join the run between keel's and Scout's, with their seed files: `charter_organization` for `enterprise_configuration` and `enterprise_release`, `charter_authority` for `enterprise_agent`, each with every Charter module it depends on. Charter's `sdk/schema/dependency.yml` lists them; `charter_authority` reaches these eleven, 111 tables:
 
@@ -1212,6 +1212,10 @@ What stays downstream: `evaluation.SkillSelection` turns the skills' examples in
 `contract.SkillSource` lists a source's files. `skill.FSSkillSource` reads a file system, such as an embedded folder or a zip archive. `skill.ObjectSkillSource` reads a keel `storage.ObjectStorage` prefix, skips folder markers, and refuses an empty prefix. `skill.FileList` is files already in memory. `domain.SkillSourceLimits`, from `ScoutConfig.SkillSourceLimits()`, bounds one file, the file count, and all files together; a source stops reading at the first bound it passes.
 
 `Import(actor, sourceID, locator, source, dryRun)` authorizes `AGENT_SKILL` `IMPORT` at the tenant-wide value. It reports the source's versions, those new to the tenant, and the files added, changed, and removed against the source's last import, which is how Studio shows a source with unregistered changes. A source whose digest matches its last import is a no-op, and a dry run writes nothing. Otherwise it stores each new artifact under `scout/skill/<tenant>/<sha256>` with `PutObjectIfAbsent`, registers the versions with their files in `skill_file`, and records the source in `skill_source` and `skill_source_version`. Versions are registered one by one before the source is recorded, so a failed import is repeated safely. Registering a version that carries artifacts also needs `IMPORT_ARTIFACT`, which the seed grants only `SUPER`, because a worker runs those files. A release reaches a worker only through Studio publication, under its two-person review where the tenant requires it. `Imported(tenantID, sourceID)` returns the versions the last import defined; a product's `AgentTypeCatalog` fills `AgentTypeDescriptor.Skills` from it instead of keeping its own register. `Versions` and `Diff` need `VIEW`.
+
+`Readable` names the sources the server reads itself, each a `SourceBinding{Locator, Source}`. `ImportSource(actor, sourceID, dryRun)` imports one without an upload, and its dry run is the drift check; `Sources` lists the tenant's imported sources and the readable ones never imported. With `Kinds` (`contract.AgentTypeCatalog`) set, `TypeSkills` returns the versions an agent type offers; with `Loads` (`contract.SkillLoads`), `LoadCount` counts a release's settled runs in a window and those that loaded a skill; with `Catalog` (`contract.SkillCatalog`), `Versions` fills `Origin` from the catalog version a tenant version derives from. Every version carries `RegisteredAt`. All four need `VIEW`, and a missing dependency is `ErrNotReady`.
+
+Two-person import is optional. With `Reviews` (`contract.SkillImportReviews`, implemented by `skill.TableSkillImportReviews`) set, an import that would write, for a tenant whose `Separation` (`contract.SkillImportSeparation`; nil reviews every tenant) requires it, registers nothing: it stores the files under `scout/skill/<tenant>/pending/<source hash>/<digest>`, opens a `skill_import_review` row keyed by source and digest, and reports `Pending`. The requester's `IMPORT` and `IMPORT_ARTIFACT` are checked before the hold. `Decide` needs `APPROVE_IMPORT` and a person other than the requester. Approval reads the held files back, refuses them when their digest is no longer the one under review, registers them, and only then closes the review, so a failed registration leaves it pending; either decision removes the held files. Importing the same content again reopens its review.
 
 `Artifacts(principal)` returns every artifact of the skills the principal's pinned release binds, each with a signed URL lasting `URLSeconds` (`agent_skill_url_seconds`). A worker therefore runs exactly what the release was published with. The release, its bindings, and the immutable `skill_file` rows record which artifact hashes a run used.
 

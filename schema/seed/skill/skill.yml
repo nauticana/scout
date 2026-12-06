@@ -6,6 +6,7 @@ seeds:
     rows:
       - [skill_origin_kind, Skill Origin Kind]
       - [skill_file_kind, Skill File Kind]
+      - [skill_import_review_status, Skill Import Review Status]
   - table: constant_value
     columns: [constant_id, value, caption]
     rows:
@@ -15,11 +16,15 @@ seeds:
       - [skill_origin_kind, F, File]
       - [skill_file_kind, P, Procedure]
       - [skill_file_kind, A, Artifact]
+      - [skill_import_review_status, P, Pending]
+      - [skill_import_review_status, A, Approved]
+      - [skill_import_review_status, R, Rejected]
   - table: constant_lookup
     columns: [constant_id, table_name, column_name]
     rows:
       - [skill_origin_kind, skill_catalog_origin, kind_code]
       - [skill_file_kind, skill_file, kind_code]
+      - [skill_import_review_status, skill_import_review, status_code]
   - table: authorization_object
     columns: [id, caption]
     rows:
@@ -30,11 +35,14 @@ seeds:
       - [AGENT_SKILL, VIEW, View skill versions and their files]
       - [AGENT_SKILL, IMPORT, Import skill procedures]
       - [AGENT_SKILL, IMPORT_ARTIFACT, Import skill versions that carry artifacts a worker runs]
+      - [AGENT_SKILL, APPROVE_IMPORT, Approve or reject another person's held skill import]
   - table: authorization_role_permission
     columns: [role_id, authorization_object_id, action, low_limit]
     rows:
       - [AGENT_ADMIN, AGENT_SKILL, VIEW, "*"]
       - [AGENT_ADMIN, AGENT_SKILL, IMPORT, "*"]
+      - [AGENT_ADMIN, AGENT_SKILL, APPROVE_IMPORT, "*"]
       - [SUPER, AGENT_SKILL, VIEW, "*"]
       - [SUPER, AGENT_SKILL, IMPORT, "*"]
       - [SUPER, AGENT_SKILL, IMPORT_ARTIFACT, "*"]
+      - [SUPER, AGENT_SKILL, APPROVE_IMPORT, "*"]

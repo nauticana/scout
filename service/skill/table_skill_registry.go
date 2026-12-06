@@ -42,7 +42,7 @@ const (
 	qSkillFileList       = "scout_skill_file_list"
 	qSkillFileInsert     = "scout_skill_file_insert"
 
-	skillVersionColumns = `v.skill_id, v.skill_version, p.display_name, v.summary, v.instructions, v.input_schema, v.golden_set_id, v.golden_set_version, v.origin_skill_id, v.origin_skill_version`
+	skillVersionColumns = `v.skill_id, v.skill_version, p.display_name, v.summary, v.instructions, v.input_schema, v.golden_set_id, v.golden_set_version, v.origin_skill_id, v.origin_skill_version, v.created_at`
 
 	maxSkillIdentifier  = 80
 	maxSkillDisplayName = 200
@@ -589,6 +589,7 @@ func scanSkillVersion(row []any) domain.SkillDefinition {
 	if originID := common.AsString(row[8]); originID != "" {
 		skill.DerivedFrom = &domain.SkillReference{SkillID: originID, Version: common.AsString(row[9])}
 	}
+	skill.RegisteredAt = common.AsTime(row[10])
 	return skill
 }
 

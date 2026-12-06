@@ -27,14 +27,14 @@ func TestSkillActionsAgreeWithTheirSeedAndGrants(t *testing.T) {
 			actions[fields[0]] = append(actions[fields[0]], fields[2])
 		}
 	}
-	want := codes(SkillActionView, SkillActionImport, SkillActionImportArtifact)
+	want := codes(SkillActionView, SkillActionImport, SkillActionImportArtifact, SkillActionApproveImport)
 	if !slices.Equal(sortedCopy(seeded), sortedCopy(want)) {
 		t.Fatalf("seeded actions %v, Go actions %v", seeded, want)
 	}
 	if got := sortedCopy(actions["SUPER"]); !slices.Equal(got, sortedCopy(want)) {
 		t.Fatalf("SUPER holds %v, want every action", got)
 	}
-	if got := sortedCopy(actions["AGENT_ADMIN"]); !slices.Equal(got, sortedCopy(codes(SkillActionView, SkillActionImport))) {
-		t.Fatalf("AGENT_ADMIN holds %v, want VIEW and IMPORT", got)
+	if got := sortedCopy(actions["AGENT_ADMIN"]); !slices.Equal(got, sortedCopy(codes(SkillActionView, SkillActionImport, SkillActionApproveImport))) {
+		t.Fatalf("AGENT_ADMIN holds %v, want VIEW, IMPORT, and APPROVE_IMPORT", got)
 	}
 }

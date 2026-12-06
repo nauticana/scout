@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // SkillAuthorizationObject is the keel authorization object skill packages are imported and
@@ -17,8 +18,10 @@ const (
 // needed to register a version that carries artifacts, because a worker runs them.
 type SkillAction string
 
+// SkillActionApproveImport decides another person's held import where the tenant reviews imports.
 const (
 	SkillActionView           SkillAction = "VIEW"
+	SkillActionApproveImport  SkillAction = "APPROVE_IMPORT"
 	SkillActionImport         SkillAction = "IMPORT"
 	SkillActionImportArtifact SkillAction = "IMPORT_ARTIFACT"
 )
@@ -98,6 +101,8 @@ type SkillImport struct {
 	Digest    string
 	Unchanged bool
 	DryRun    bool
+	// Pending is set when the import is held for a second person's approval and wrote no version.
+	Pending bool
 	// Skills are the versions the source defines; Registered are those new to the tenant.
 	Skills     []SkillReference
 	Registered []SkillReference
@@ -121,4 +126,46 @@ type SkillArtifactLink struct {
 	Version string
 	File    SkillFile
 	URL     string
+}
+
+// SkillSourceStatus is one skill source of a tenant: its last import, and whether the server
+// reads it itself, so it can be imported and checked for drift without an upload.
+type SkillSourceStatus struct {
+	SourceID   string
+	Locator    string
+	Digest     string
+	ImportedAt time.Time
+	Readable   bool
+	Skills     []SkillReference
+}
+
+// SkillImportReviewStatus is the state of a held import.
+type SkillImportReviewStatus string
+
+const (
+	SkillImportPending  SkillImportReviewStatus = "P"
+	SkillImportApproved SkillImportReviewStatus = "A"
+	SkillImportRejected SkillImportReviewStatus = "R"
+)
+
+// Valid reports whether the status is one of the seeded codes.
+func (status SkillImportReviewStatus) Valid() bool {
+	return status == SkillImportPending || status == SkillImportApproved || status == SkillImportRejected
+}
+
+// SkillImportReview is an import of one exact source content, named by its digest, held until
+// a second person approves or rejects it.
+type SkillImportReview struct {
+	SourceID    string
+	Digest      string
+	Locator     string
+	Status      SkillImportReviewStatus
+	RequestedBy PrincipalRef
+	RequestedAt time.Time
+	// DecidedBy and DecidedAt are zero while the review is pending.
+	DecidedBy PrincipalRef
+	DecidedAt time.Time
+	// Report and Skills are what approving a pending review would register; only Review fills them.
+	Report SkillImport
+	Skills []SkillDefinition
 }

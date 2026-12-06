@@ -13,5 +13,6 @@ tables:
   - skill_file
   - skill_source
   - skill_source_version
+  - skill_import_review
   - agent_skill_binding
   - skill_load

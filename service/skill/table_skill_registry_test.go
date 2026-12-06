@@ -18,6 +18,8 @@ import (
 	"github.com/nauticana/scout/service/toolgateway"
 )
 
+var testRegisteredAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
 type skillTables struct {
 	profiles map[string]string
 	versions map[string][]any
@@ -36,6 +38,9 @@ type skillTables struct {
 	files          map[string][][]any
 	sources        map[string]string
 	sourceVersions map[string][][2]string
+	sourceLocators map[string]string
+	// reviews are the skill_import_review rows by tenant, source, and digest.
+	reviews map[string][]any
 }
 
 func (tables *skillTables) clone() *skillTables {
@@ -44,7 +49,10 @@ func (tables *skillTables) clone() *skillTables {
 		examples: map[string][]string{}, requires: map[string][][2]string{}, bindings: map[string]string{},
 		toolIDs: tables.toolIDs, useSkill: tables.useSkill, catalog: tables.catalog, catalogRequires: tables.catalogRequires,
 		files: map[string][][]any{}, sources: map[string]string{}, sourceVersions: map[string][][2]string{},
+		sourceLocators: map[string]string{}, reviews: map[string][]any{},
 	}
+	maps.Copy(copied.sourceLocators, tables.sourceLocators)
+	maps.Copy(copied.reviews, tables.reviews)
 	maps.Copy(copied.files, tables.files)
 	maps.Copy(copied.sources, tables.sources)
 	maps.Copy(copied.sourceVersions, tables.sourceVersions)
@@ -89,7 +97,7 @@ func (fake *skillTableFake) Query(_ context.Context, name string, args ...any) (
 	key := func(n int) string { return fmt.Sprint(args[:n]...) }
 	versionRow := func(versionKey string) []any {
 		row := tables.versions[versionKey]
-		return []any{row[1], row[2], tables.profiles[fmt.Sprint(row[0], row[1])], row[3], row[4], row[5], row[6], row[7], row[8], row[9]}
+		return []any{row[1], row[2], tables.profiles[fmt.Sprint(row[0], row[1])], row[3], row[4], row[5], row[6], row[7], row[8], row[9], testRegisteredAt}
 	}
 	switch name {
 	case qSkillProfileEnsure:
@@ -203,7 +211,33 @@ func (fake *skillTableFake) Query(_ context.Context, name string, args ...any) (
 		}
 		return result, nil
 	case qSkillSourceUpsert:
-		tables.sources[key(2)] = args[3].(string)
+		tables.sources[key(2)], tables.sourceLocators[key(2)] = args[3].(string), args[2].(string)
+	case qSkillSourceList:
+		result := &keelmodel.QueryResult{}
+		for sourceKey, digest := range tables.sources {
+			if sourceID, mine := strings.CutPrefix(sourceKey, fmt.Sprint(args[0])); mine {
+				result.Rows = append(result.Rows, []any{sourceID, tables.sourceLocators[sourceKey], digest, testRegisteredAt})
+			}
+		}
+		return result, nil
+	case qSkillReviewHold:
+		tables.reviews[key(3)] = []any{args[1], args[2], args[3], args[4], args[5], args[6], testRegisteredAt, nil, nil, nil}
+	case qSkillReviewGet:
+		if row, ok := tables.reviews[key(3)]; ok {
+			return &keelmodel.QueryResult{Rows: [][]any{row}}, nil
+		}
+	case qSkillReviewList:
+		result := &keelmodel.QueryResult{}
+		for reviewKey, row := range tables.reviews {
+			if strings.HasPrefix(reviewKey, fmt.Sprint(args[0])) {
+				result.Rows = append(result.Rows, row)
+			}
+		}
+		return result, nil
+	case qSkillReviewDecide:
+		if row, ok := tables.reviews[fmt.Sprint(args[3:6]...)]; ok && row[3] == args[6] {
+			tables.reviews[fmt.Sprint(args[3:6]...)] = []any{row[0], row[1], row[2], args[0], row[4], row[5], row[6], args[1], args[2], testRegisteredAt}
+		}
 	case qSkillSourceVersionClear:
 		delete(tables.sourceVersions, key(2))
 	case qSkillSourceVersionInsert:

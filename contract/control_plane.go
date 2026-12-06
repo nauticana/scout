@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"time"
 
 	"github.com/nauticana/scout/domain"
 )
@@ -100,6 +101,31 @@ type SkillPackages interface {
 	Diff(ctx context.Context, actor domain.StudioActor, skillID, from, to string) (domain.SkillDiff, error)
 	// Artifacts links the artifacts of the skills the principal's pinned release binds.
 	Artifacts(ctx context.Context, principal domain.Principal) ([]domain.SkillArtifactLink, error)
+	// TypeSkills returns the skill versions an agent type offers.
+	TypeSkills(ctx context.Context, actor domain.StudioActor, agentTypeID string) ([]domain.SkillDefinition, error)
+	// LoadCount counts a release's runs settled in [from, to) and those that loaded the skill.
+	LoadCount(ctx context.Context, actor domain.StudioActor, agentID, agentVersion, skillID string, from, to time.Time) (domain.SkillRunCount, error)
+	// Sources lists the tenant's imported sources and those the server reads itself.
+	Sources(ctx context.Context, actor domain.StudioActor) ([]domain.SkillSourceStatus, error)
+	// ImportSource imports a source the server reads itself; a dry run reports its drift.
+	ImportSource(ctx context.Context, actor domain.StudioActor, sourceID string, dryRun bool) (domain.SkillImport, error)
+}
+
+// SkillImportSeparation says whether a tenant holds skill imports for a second person.
+type SkillImportSeparation interface {
+	Required(ctx context.Context, tenantID int64) (bool, error)
+}
+
+// SkillImportReviews holds an import until a second person decides it. Hold keeps the exact
+// files; Decide registers them on approval, by someone other than the requester.
+type SkillImportReviews interface {
+	Required(ctx context.Context, tenantID int64) (bool, error)
+	Hold(ctx context.Context, actor domain.StudioActor, sourceID, locator, digest string, files []domain.SkillSourceFile) error
+	// Reviews lists the tenant's reviews, newest first.
+	Reviews(ctx context.Context, actor domain.StudioActor) ([]domain.SkillImportReview, error)
+	// Review returns one review; a pending one carries what approving it would register.
+	Review(ctx context.Context, actor domain.StudioActor, sourceID, digest string) (domain.SkillImportReview, error)
+	Decide(ctx context.Context, actor domain.StudioActor, sourceID, digest string, approve bool) (domain.SkillImportReview, error)
 }
 
 // SkillCatalog holds immutable platform skill versions no tenant owns. A tenant

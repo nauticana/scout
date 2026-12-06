@@ -81,7 +81,7 @@ flowchart BT
     agent_authorization_module["Agent Authorization<br/>2 tables"]
     configuration_module["Configuration<br/>8 tables"]
     approval["Approval<br/>2 tables"]
-    skill["Skill<br/>16 tables"]
+    skill["Skill<br/>17 tables"]
     memory["Memory<br/>2 tables"]
     mcp_confirmation["MCP Confirmation<br/>2 tables"]
     enterprise_configuration["Enterprise Configuration<br/>1 table"]
@@ -91,7 +91,7 @@ flowchart BT
 
 Every module that ships reference data also writes seed rows into keel `core` tables — constants, REST metadata, authorization objects, and configuration flags — which is an application-level dependency rather than a foreign key, so it is not drawn.
 
-Selecting modules is how a deployment stays small: Agent Studio authoring and publication needs `catalog`, `tenancy`, `prompt`, `model`, `agent`, and `configuration` — 61 Scout tables — while the full platform is 160, or 163 with the three `enterprise_*` modules. Those hold Scout's foreign keys into Charter's stored documents, so each needs Charter's schema modules in the same database: `enterprise_configuration` and `enterprise_release` need Charter's `charter_organization`, `enterprise_agent` its `charter_authority`, each with the Charter modules it depends on. The [engineering reference](engineering-reference.md#generate-dialect-specific-ddl) lists the common combinations and the exact generator invocation.
+Selecting modules is how a deployment stays small: Agent Studio authoring and publication needs `catalog`, `tenancy`, `prompt`, `model`, `agent`, and `configuration` — 61 Scout tables — while the full platform is 161, or 164 with the three `enterprise_*` modules. Those hold Scout's foreign keys into Charter's stored documents, so each needs Charter's schema modules in the same database: `enterprise_configuration` and `enterprise_release` need Charter's `charter_organization`, `enterprise_agent` its `charter_authority`, each with the Charter modules it depends on. The [engineering reference](engineering-reference.md#generate-dialect-specific-ddl) lists the common combinations and the exact generator invocation.
 
 `knowledge_vector` is separable for a second reason: it is the only module whose table uses PostgreSQL `VECTOR` and `TSVECTOR`. A MySQL deployment, or one running retrieval on an external vector store behind `contract.KnowledgeVectorIndex`, simply omits the module; whole reads and ingestion without an embedder need only `knowledge`.
 
@@ -444,6 +444,7 @@ flowchart RL
         skill_file["skill_file"]
         skill_source["skill_source"]
         skill_source_version["skill_source_version"]
+        skill_import_review["skill_import_review"]
         agent_skill_binding["agent_skill_binding"]
         skill_load["skill_load"]
     end
@@ -855,6 +856,7 @@ erDiagram
     agent_tenant ||--o{ skill_source : skill_sources
     skill_source ||--o{ skill_source_version : skill_source_versions
     skill_version ||--o{ skill_source_version : skill_version_sources
+    agent_tenant ||--o{ skill_import_review : skill_import_reviews
 
     skill_profile {
         bigint partner_id PK,FK
@@ -962,6 +964,19 @@ erDiagram
         varchar skill_id PK,FK
         varchar skill_version FK
     }
+    skill_import_review {
+        bigint partner_id PK,FK
+        varchar source_id PK
+        char digest PK
+        text locator
+        char status_code
+        varchar requested_kind
+        varchar requested_id
+        timestamp requested_at
+        varchar decided_kind
+        varchar decided_id
+        timestamp decided_at
+    }
     skill_load {
         bigint partner_id PK,FK
         varchar request_id PK
@@ -976,7 +991,7 @@ A skill version is immutable like a tool version. `skill_tool` names tools by id
 
 `skill_requirement` names another tenant skill version the procedure relies on; both ends are real versions, and a release binding the skill must bind the required one at that version. Because a requirement must exist before the version naming it, the graph cannot cycle. The `skill_catalog_*` tables hold platform versions no tenant owns; a tenant copy names its origin through `origin_skill_id`/`origin_skill_version`, indexed so a withdrawal finds every copy. `skill_catalog_requirement` names another catalog version a platform procedure relies on, under the same existence rule, and is indexed on the required side so a withdrawal finds the versions requiring one; a tenant copy of a catalog version requires the tenant's copy of each. `skill_catalog_origin` pins the external source a catalog version was imported from: a `skill_origin_kind` code (repository, directory, registry, file), the locator URI, an immutable revision or a `sha256:` digest or both, and the license as the source states it; the digest is indexed so a withdrawn or compromised upstream skill finds the catalog versions built from it, and through them every tenant copy. Catalog tool ids are plain values: tools are tenant-owned, and each copy names tools its tenant registered.
 
-`skill_file` holds the SHA-256, size, and media type of every member of a tenant version imported from a package: one `P` (procedure) row for the markdown file the procedure was read from and an `A` (artifact) row for each other file a worker runs or reads, such as a script or a JSON preset, with its optional ed25519 signature over path, hash, and path keys, and the argument keys it opens as paths. The rows are immutable with the version and part of its identity; artifact bytes live in object storage under a key named by their hash, never in the database. `skill_source` is a source a tenant imports from, with the digest of its last import, and `skill_source_version` the versions that import defined, which is how drift is reported and how a product binds the versions last imported.
+`skill_file` holds the SHA-256, size, and media type of every member of a tenant version imported from a package: one `P` (procedure) row for the markdown file the procedure was read from and an `A` (artifact) row for each other file a worker runs or reads, such as a script or a JSON preset, with its optional ed25519 signature over path, hash, and path keys, and the argument keys it opens as paths. The rows are immutable with the version and part of its identity; artifact bytes live in object storage under a key named by their hash, never in the database. `skill_source` is a source a tenant imports from, with the digest of its last import, and `skill_source_version` the versions that import defined, which is how drift is reported and how a product binds the versions last imported. `skill_import_review` holds an import where the tenant has a second person approve imports: one row per source and content digest, `P` (pending), `A` (approved), or `R` (rejected), with who requested and who decided it. It names the source by id without a foreign key, because a source's first import is held before `skill_source` has its row; the held files wait in object storage.
 
 `skill_load` records each skill a turn loaded through `use_skill`, once per request id, with a foreign key to the release's binding of that skill. Its `request_id` matches `agent_run.request_id` once the turn settles, so the settled runs of a release that loaded a skill are counted without reading traces; `loaded_at` drives retention.
 
@@ -2820,7 +2835,7 @@ Tables are grouped by the schema module that owns them. A downstream generates o
 | `enterprise_configuration` | `config_scope_unit` |
 | `enterprise_agent` | `agent_publish_review_exception` |
 | `enterprise_release` | `agent_version_pin_assignment` |
-| `skill` | `skill_catalog_profile`, `skill_catalog_version`, `skill_catalog_origin`, `skill_catalog_tool`, `skill_catalog_example`, `skill_catalog_requirement`, `skill_profile`, `skill_version`, `skill_tool`, `skill_example`, `skill_requirement`, `skill_file`, `skill_source`, `skill_source_version`, `agent_skill_binding`, `skill_load` |
+| `skill` | `skill_catalog_profile`, `skill_catalog_version`, `skill_catalog_origin`, `skill_catalog_tool`, `skill_catalog_example`, `skill_catalog_requirement`, `skill_profile`, `skill_version`, `skill_tool`, `skill_example`, `skill_requirement`, `skill_file`, `skill_source`, `skill_source_version`, `skill_import_review`, `agent_skill_binding`, `skill_load` |
 
 Every catalog table above is a foreign-key target, so the tables referencing them
 cannot accept a row until they hold values — Scout seeds them all. `prompt_section`

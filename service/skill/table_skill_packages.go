@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nauticana/keel/common"
 	"github.com/nauticana/keel/port"
@@ -28,6 +29,7 @@ const (
 	qSkillVersionIDs          = "scout_skill_version_ids"
 	qSkillProfileName         = "scout_skill_profile_name"
 	qSkillBoundArtifacts      = "scout_skill_bound_artifacts"
+	qSkillSourceList          = "scout_skill_source_list"
 
 	// maxListedVersions bounds Versions to the newest versions of one skill.
 	maxListedVersions = 100
@@ -55,6 +57,11 @@ DELETE FROM skill_source_version
 	qSkillSourceVersionInsert: `
 INSERT INTO skill_source_version (partner_id, source_id, skill_id, skill_version)
 VALUES (?, ?, ?, ?)`,
+	qSkillSourceList: `
+SELECT source_id, locator, digest, imported_at
+  FROM skill_source
+ WHERE partner_id = ?
+ ORDER BY source_id`,
 	qSkillProfileName: `
 SELECT display_name
   FROM skill_profile
@@ -73,6 +80,12 @@ SELECT f.skill_id, f.skill_version, f.file_path, f.kind_code, f.sha256, f.size_b
  ORDER BY f.skill_id, f.file_path`,
 }
 
+// SourceBinding is a skill source the server reads itself, with the locator its imports record.
+type SourceBinding struct {
+	Locator string
+	Source  contract.SkillSource
+}
+
 // TableSkillPackages is the SkillPackages over the skill registry, skill_source, and
 // skill_source_version. Artifact bytes live in Storage under a tenant-scoped key named by
 // their SHA-256, so a version's artifacts are immutable with it and shared by equal content.
@@ -86,6 +99,15 @@ type TableSkillPackages struct {
 	// Principals and Roles authorize AGENT_SKILL at the tenant-wide value.
 	Principals contract.PrincipalResolver
 	Roles      contract.PrincipalAuthorizer
+	// Readable are the sources the server reads itself, by source id, for ImportSource.
+	Readable map[string]SourceBinding
+	// Reviews, when set, holds imports of the tenants it names for a second person.
+	Reviews contract.SkillImportReviews
+	// Kinds serves TypeSkills, Loads serves LoadCount, and Catalog names the import origin of a
+	// version copied from the platform catalog; each is optional.
+	Kinds   contract.AgentTypeCatalog
+	Loads   contract.SkillLoads
+	Catalog contract.SkillCatalog
 
 	once sync.Once
 	qs   port.QueryService
@@ -102,7 +124,8 @@ func (packages *TableSkillPackages) init(ctx context.Context) error {
 }
 
 // Import reads the source, registers its new versions after storing their artifacts, and
-// records which versions the source defines. Registering artifacts needs IMPORT_ARTIFACT.
+// records which versions the source defines. Registering artifacts needs IMPORT_ARTIFACT. Where
+// the tenant reviews imports, it holds the files for a second person instead and reports Pending.
 func (packages *TableSkillPackages) Import(ctx context.Context, actor domain.StudioActor, sourceID, locator string, source contract.SkillSource, dryRun bool) (domain.SkillImport, error) {
 	if err := packages.init(ctx); err != nil {
 		return domain.SkillImport{}, err
@@ -118,56 +141,84 @@ func (packages *TableSkillPackages) Import(ctx context.Context, actor domain.Stu
 	if err != nil {
 		return domain.SkillImport{}, err
 	}
+	parsed, report, err := packages.plan(ctx, actor.TenantID, sourceID, files)
+	report.DryRun = dryRun
+	if err != nil || dryRun || report.Unchanged {
+		return report, err
+	}
+	for _, skill := range parsed.Skills {
+		fresh := slices.Contains(report.Registered, domain.SkillReference{SkillID: skill.SkillID, Version: skill.Version})
+		if fresh && slices.ContainsFunc(skill.Files, func(file domain.SkillFile) bool { return file.Kind == domain.SkillFileArtifact }) {
+			if err = packages.authorize(ctx, actor, domain.SkillActionImportArtifact); err != nil {
+				return report, err
+			}
+			break
+		}
+	}
+	if packages.Reviews != nil {
+		required, err := packages.Reviews.Required(ctx, actor.TenantID)
+		if err != nil {
+			return report, err
+		}
+		if required {
+			report.Pending = true
+			return report, packages.Reviews.Hold(ctx, actor, sourceID, locator, parsed.Digest, files)
+		}
+	}
+	return report, packages.apply(ctx, actor.TenantID, sourceID, locator, parsed, report)
+}
+
+// ImportSource imports one of the Readable sources.
+func (packages *TableSkillPackages) ImportSource(ctx context.Context, actor domain.StudioActor, sourceID string, dryRun bool) (domain.SkillImport, error) {
+	binding, found := packages.Readable[sourceID]
+	if !found {
+		return domain.SkillImport{}, fmt.Errorf("%w: skill source %q is not one the server reads", domain.ErrNotFound, sourceID)
+	}
+	return packages.Import(ctx, actor, sourceID, binding.Locator, binding.Source, dryRun)
+}
+
+// plan parses the files and reports what importing them would register and change; it writes nothing.
+func (packages *TableSkillPackages) plan(ctx context.Context, tenantID int64, sourceID string, files []domain.SkillSourceFile) (SkillPackage, domain.SkillImport, error) {
 	parsed, err := packages.Reader.Read(files)
 	if err != nil {
-		return domain.SkillImport{}, err
+		return parsed, domain.SkillImport{}, err
 	}
-	tenantID := actor.TenantID
-	report := domain.SkillImport{SourceID: sourceID, Digest: parsed.Digest, DryRun: dryRun}
+	report := domain.SkillImport{SourceID: sourceID, Digest: parsed.Digest}
 	recorded, err := packages.qs.Query(ctx, qSkillSourceGet, tenantID, sourceID)
 	if err != nil {
-		return report, fmt.Errorf("read skill source %s: %w", sourceID, err)
+		return parsed, report, fmt.Errorf("read skill source %s: %w", sourceID, err)
 	}
 	report.Unchanged = len(recorded.Rows) == 1 && strings.TrimSpace(common.AsString(recorded.Rows[0][0])) == parsed.Digest
 	previous, err := packages.Imported(ctx, tenantID, sourceID)
 	if err != nil {
-		return report, err
+		return parsed, report, err
 	}
-	var artifacts bool
 	for i, skill := range parsed.Skills {
 		// A profile's display name is fixed, so a later heading does not rename the skill.
 		profile, err := packages.qs.Query(ctx, qSkillProfileName, tenantID, skill.SkillID)
 		if err != nil {
-			return report, fmt.Errorf("read skill profile %s: %w", skill.SkillID, err)
+			return parsed, report, fmt.Errorf("read skill profile %s: %w", skill.SkillID, err)
 		}
 		if len(profile.Rows) == 1 {
 			parsed.Skills[i].DisplayName = common.AsString(profile.Rows[0][0])
 		}
-		report.Skills = append(report.Skills, domain.SkillReference{SkillID: skill.SkillID, Version: skill.Version})
-		_, err = packages.Registry.Get(ctx, tenantID, skill.SkillID, skill.Version)
-		switch {
-		case errors.Is(err, domain.ErrNotFound):
-			report.Registered = append(report.Registered, domain.SkillReference{SkillID: skill.SkillID, Version: skill.Version})
-			artifacts = artifacts || slices.ContainsFunc(skill.Files, func(file domain.SkillFile) bool { return file.Kind == domain.SkillFileArtifact })
-		case err != nil:
-			return report, err
+		reference := domain.SkillReference{SkillID: skill.SkillID, Version: skill.Version}
+		report.Skills = append(report.Skills, reference)
+		if _, err = packages.Registry.Get(ctx, tenantID, skill.SkillID, skill.Version); errors.Is(err, domain.ErrNotFound) {
+			report.Registered = append(report.Registered, reference)
+		} else if err != nil {
+			return parsed, report, err
 		}
 	}
-	if err = packages.compareSource(ctx, tenantID, previous, parsed.Skills, &report); err != nil {
-		return report, err
+	return parsed, report, packages.compareSource(ctx, tenantID, previous, parsed.Skills, &report)
+}
+
+// apply registers the planned versions and records the source's import.
+func (packages *TableSkillPackages) apply(ctx context.Context, tenantID int64, sourceID, locator string, parsed SkillPackage, report domain.SkillImport) error {
+	if err := packages.register(ctx, tenantID, parsed, report.Registered); err != nil {
+		return err
 	}
-	if dryRun || report.Unchanged {
-		return report, nil
-	}
-	if artifacts {
-		if err = packages.authorize(ctx, actor, domain.SkillActionImportArtifact); err != nil {
-			return report, err
-		}
-	}
-	if err = packages.register(ctx, tenantID, parsed, report.Registered); err != nil {
-		return report, err
-	}
-	return report, txn.New(packages.DB, skillPackageQueries, "skill source import").Run(ctx, func(tx port.TxQueryService) error {
+	return txn.New(packages.DB, skillPackageQueries, "skill source import").Run(ctx, func(tx port.TxQueryService) error {
 		if _, err := tx.Query(ctx, qSkillSourceUpsert, tenantID, sourceID, locator, parsed.Digest); err != nil {
 			return fmt.Errorf("record skill source %s: %w", sourceID, err)
 		}
@@ -298,6 +349,13 @@ func (packages *TableSkillPackages) Versions(ctx context.Context, actor domain.S
 		if err != nil {
 			return nil, err
 		}
+		if packages.Catalog != nil && skill.DerivedFrom != nil {
+			source, err := packages.Catalog.Get(ctx, skill.DerivedFrom.SkillID, skill.DerivedFrom.Version)
+			if err != nil {
+				return nil, err
+			}
+			skill.Origin = source.Origin
+		}
 		versions = append(versions, skill)
 	}
 	return versions, nil
@@ -364,6 +422,80 @@ func (packages *TableSkillPackages) Artifacts(ctx context.Context, principal dom
 		links = append(links, link)
 	}
 	return links, nil
+}
+
+// TypeSkills returns the versions the agent type's descriptor offers, ordered by skill id.
+func (packages *TableSkillPackages) TypeSkills(ctx context.Context, actor domain.StudioActor, agentTypeID string) ([]domain.SkillDefinition, error) {
+	if err := packages.init(ctx); err != nil {
+		return nil, err
+	}
+	if packages.Kinds == nil {
+		return nil, fmt.Errorf("%w: skill packages compose no agent type catalog", domain.ErrNotReady)
+	}
+	if err := packages.authorize(ctx, actor, domain.SkillActionView); err != nil {
+		return nil, err
+	}
+	descriptor, err := packages.Kinds.Get(ctx, actor.TenantID, agentTypeID)
+	if err != nil {
+		return nil, err
+	}
+	skills := make([]domain.SkillDefinition, 0, len(descriptor.Skills))
+	for _, reference := range descriptor.Skills {
+		skill, err := packages.Registry.Get(ctx, actor.TenantID, reference.SkillID, reference.Version)
+		if err != nil {
+			return nil, err
+		}
+		skills = append(skills, skill)
+	}
+	slices.SortFunc(skills, func(a, b domain.SkillDefinition) int { return strings.Compare(a.SkillID, b.SkillID) })
+	return skills, nil
+}
+
+// LoadCount counts the release's runs settled in [from, to) and those that loaded the skill.
+func (packages *TableSkillPackages) LoadCount(ctx context.Context, actor domain.StudioActor, agentID, agentVersion, skillID string, from, to time.Time) (domain.SkillRunCount, error) {
+	if err := packages.init(ctx); err != nil {
+		return domain.SkillRunCount{}, err
+	}
+	if packages.Loads == nil {
+		return domain.SkillRunCount{}, fmt.Errorf("%w: skill packages compose no skill loads", domain.ErrNotReady)
+	}
+	if err := packages.authorize(ctx, actor, domain.SkillActionView); err != nil {
+		return domain.SkillRunCount{}, err
+	}
+	return packages.Loads.Runs(ctx, actor.TenantID, agentID, agentVersion, skillID, from, to)
+}
+
+// Sources lists the tenant's imported sources, then those the server reads that were never imported.
+func (packages *TableSkillPackages) Sources(ctx context.Context, actor domain.StudioActor) ([]domain.SkillSourceStatus, error) {
+	if err := packages.init(ctx); err != nil {
+		return nil, err
+	}
+	if err := packages.authorize(ctx, actor, domain.SkillActionView); err != nil {
+		return nil, err
+	}
+	result, err := packages.qs.Query(ctx, qSkillSourceList, actor.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list skill sources: %w", err)
+	}
+	sources := make([]domain.SkillSourceStatus, 0, len(result.Rows)+len(packages.Readable))
+	listed := map[string]bool{}
+	for _, row := range result.Rows {
+		source := domain.SkillSourceStatus{
+			SourceID: common.AsString(row[0]), Locator: common.AsString(row[1]), Digest: strings.TrimSpace(common.AsString(row[2])), ImportedAt: common.AsTime(row[3]),
+		}
+		_, source.Readable = packages.Readable[source.SourceID]
+		if source.Skills, err = packages.Imported(ctx, actor.TenantID, source.SourceID); err != nil {
+			return nil, err
+		}
+		listed[source.SourceID] = true
+		sources = append(sources, source)
+	}
+	for _, sourceID := range slices.Sorted(maps.Keys(packages.Readable)) {
+		if !listed[sourceID] {
+			sources = append(sources, domain.SkillSourceStatus{SourceID: sourceID, Locator: packages.Readable[sourceID].Locator, Readable: true})
+		}
+	}
+	return sources, nil
 }
 
 func (*TableSkillPackages) key(tenantID int64, sha256 string) string {

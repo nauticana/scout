@@ -417,6 +417,9 @@ type AgentRelease struct {
 	RestoredFromVersion   string
 	Active                bool
 	Languages             []string
+	// Tools and Skills are the versions the release binds.
+	Tools  []ToolReference
+	Skills []SkillReference
 	// Activation is the pending activation of a scheduled publish.
 	Activation *ReleaseActivation
 }

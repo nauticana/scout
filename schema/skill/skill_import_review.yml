@@ -1,0 +1,46 @@
+table: skill_import_review
+comment: An import of one exact skill source content held until a second person approves or rejects it
+columns:
+  - name: partner_id
+    type: BIGINT
+  - name: source_id
+    type: VARCHAR(80)
+  - name: digest
+    type: CHAR(71)
+    comment: sha256 over the held files, which approval registers unchanged
+  - name: locator
+    type: TEXT
+  - name: status_code
+    type: CHAR(1)
+    comment: P pending, A approved, R rejected
+  - name: requested_kind
+    type: VARCHAR(20)
+  - name: requested_id
+    type: VARCHAR(120)
+  - name: requested_at
+    type: TIMESTAMP
+    default: CURRENT_TIMESTAMP
+  - name: decided_kind
+    type: VARCHAR(20)
+    nullable: true
+  - name: decided_id
+    type: VARCHAR(120)
+    nullable: true
+  - name: decided_at
+    type: TIMESTAMP
+    nullable: true
+primary_key: [partner_id, source_id, digest]
+foreign_keys:
+  - name: skill_import_reviews
+    columns: [partner_id]
+    references:
+      table: agent_tenant
+      columns: [partner_id]
+indexes:
+  - name: skill_import_review_requested_ix
+    columns: [partner_id, requested_at]
+checks:
+  - name: skill_import_review_status_ck
+    expression: status_code IN ('P', 'A', 'R')
+  - name: skill_import_review_decided_ck
+    expression: (status_code = 'P') = (decided_at IS NULL)

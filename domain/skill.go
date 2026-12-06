@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // UseSkillToolID is the tool an agent calls to load one bound skill's procedure.
@@ -36,6 +37,8 @@ type SkillDefinition struct {
 	Origin *SkillOrigin
 	// Files are the hashed package members of a tenant version: its procedure file and its artifacts.
 	Files []SkillFile
+	// RegisteredAt is when the registry stored the version; a registration ignores it.
+	RegisteredAt time.Time
 }
 
 // SkillOriginKind is the kind of external source a catalog version was imported from.

@@ -417,6 +417,9 @@ type AgentRelease struct {
 	PublishedAt      time.Time           `json:"published_at"`
 	Active           bool                `json:"active"`
 	Languages        []string            `json:"languages"`
+	// Tools and Skills are the versions the release binds.
+	Tools  []ToolReference  `json:"tools"`
+	Skills []SkillReference `json:"skills"`
 	// Activation is set when the publish was scheduled.
 	Activation *ReleaseActivation `json:"activation,omitempty"`
 }

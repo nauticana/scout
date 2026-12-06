@@ -508,6 +508,10 @@ func apiRelease(value domain.AgentRelease) (api.AgentRelease, error) {
 		DefinitionDigest: value.DefinitionDigest,
 		ChangeSummary:    value.ChangeSummary, PublishedBy: publishedBy, PublishedAt: value.PublishedAt,
 		Active: value.Active, Languages: value.Languages,
+		Tools: make([]api.ToolReference, 0, len(value.Tools)), Skills: apiSkillReferences(value.Skills),
+	}
+	for _, tool := range value.Tools {
+		release.Tools = append(release.Tools, api.ToolReference{ToolID: tool.ToolID, Version: tool.Version})
 	}
 	if value.Activation != nil {
 		activation, err := apiActivation(*value.Activation)
